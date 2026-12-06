@@ -26,7 +26,7 @@ TODAY_ANCHORS = [
     "current-widgets",
     "next-48-hours",
     "daily-forecast",
-    "DynamicMap",
+    "RadarDriver",
     "header-logo",
 ]
 

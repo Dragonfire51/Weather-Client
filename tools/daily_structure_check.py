@@ -38,6 +38,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--location", default="USNY0996", help="Weather Channel location id")
     parser.add_argument("--log-dir", default=str(ROOT / "logs"))
     parser.add_argument("--json", action="store_true", help="also print a JSON summary")
+    parser.add_argument(
+        "--auto-repair",
+        action="store_true",
+        help="re-point moved selectors at the live anchors and rewrite the registry",
+    )
     parser.add_argument("-v", "--verbose", action="store_true")
     return parser.parse_args(argv)
 
@@ -55,7 +60,11 @@ def main(argv: list[str] | None = None) -> int:
 
     client = WeatherChannelClient(log_dir=log_dir)
     try:
-        results = client.check_all(args.location)
+        if args.auto_repair:
+            sync = client.sync_structure(args.location)
+            results, updates = sync.results, sync.updates
+        else:
+            results, updates = client.check_all(args.location), []
     except Exception as exc:  # noqa: BLE001 - report and exit non-zero
         logging.getLogger("daily_check").error("structure check failed: %s", exc)
         return EXIT_ERROR
@@ -66,6 +75,7 @@ def main(argv: list[str] | None = None) -> int:
         "location": args.location,
         "status": STATUS_CRITICAL if critical else "OK",
         "results": [r.to_dict() for r in results],
+        "updates": [u.to_dict() for u in updates],
     }
     with open(history, "a", encoding="utf-8") as handle:
         handle.write(json.dumps(record) + "\n")
@@ -76,6 +86,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"    broken : {', '.join(result.missing_critical)}")
         if result.report_path:
             print(f"    report : {result.report_path}")
+    for update in updates:
+        print(f"    repaired: {update.page}/{update.name} -> {update.new_selector} ({update.score:.2f})")
 
     if args.json:
         print(json.dumps(record, indent=2))

@@ -1,5 +1,5 @@
 {
-  "$comment": "OpenHands automation: run the Weather Channel structure watchdog every 24 hours. On CRITICAL_CHANGE_DETECTED the agent reads the report written to logs/, proposes updated selectors for config/selectors.json, and (optionally) opens a PR.",
+  "$comment": "OpenHands automation: run the Weather Channel structure watchdog every 24 hours with automatic selector re-sync. Only when a selector moved without a close match (exit 1, CRITICAL_CHANGE_DETECTED) does the agent read the report written to logs/, propose updated selectors for config/selectors.json, and (optionally) open a PR.",
   "name": "weather-channel-structure-watchdog",
   "schedule": {
     "type": "cron",
@@ -11,7 +11,7 @@
   "steps": [
     {
       "name": "run-watchdog",
-      "command": "python tools/daily_structure_check.py --location USNY0996 --json",
+      "command": "python tools/daily_structure_check.py --auto-repair --location USNY0996 --json",
       "on_exit_code": {
         "0": "report-ok",
         "1": "repair-selectors",

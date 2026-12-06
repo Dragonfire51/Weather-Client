@@ -22,6 +22,7 @@ a weather.com data client and an HTML-structure watchdog.
 python tools/make_icons.py                      # regenerate icons/*.gif
 python weather_desktop.py                       # run the app (needs a display)
 python tools/daily_structure_check.py           # structure check (exit 0/1/2)
+python weather_scraper.py --all-pages --update-selectors   # auto-repair moved selectors
 pytest                                          # offline suite (unit + watchdog)
 xvfb-run -a pytest tests/test_gui_smoke.py -m gui
 WEATHER_LIVE=1 pytest -m live                   # hits weather.com
@@ -42,6 +43,12 @@ python -m ruff check .                          # lint (must be clean)
   `logs/critical-change-<page>-<ts>.log` (broken vs present selectors, the
   registry in effect, a re-training prompt) and saves the raw HTML under
   `logs/snapshots/` (last 10 kept). `logs/` is gitignored.
+* `WeatherChannelClient.sync_structure()` re-points a moved `data-testid` at
+  the closest live anchor (name similarity ≥ `SELECTOR_MATCH_THRESHOLD`) and
+  rewrites the registry (`selectors.json.bak` kept). The UI runs it at startup
+  and from the sidebar's **Update Weather** item (below Settings); the CLI
+  exposes it as `--update-selectors` / `daily_structure_check.py --auto-repair`.
+  Unmatched layouts still raise CRITICAL and are never rewritten.
 * The UI must stay standard-library Tkinter; only the data layer uses
   `requests`/`beautifulsoup4`.
 

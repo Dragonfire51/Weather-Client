@@ -37,7 +37,9 @@ Solo la biblioteca estándar es necesaria para la interfaz; `requests` y
 2. Pulsa **[Change Location]** para abrir el *Location Manager*, escribe una
    ciudad o código postal (mínimo 3 caracteres) y selecciona un resultado.
 3. Usa la barra lateral para cambiar entre **Local Weather**, **12-Hour
-   Forecast**, **Extended Forecast**, **Weather Maps** y **Settings**.
+   Forecast**, **Extended Forecast**, **Weather Maps** y **Settings**. El botón
+   **Update Weather**, situado debajo de **Settings**, vuelve a pedir el
+   pronóstico y re-sincroniza los selectores con la página real.
 4. En **Settings** puedes alternar entre **°C** y **°F**; la preferencia se
    guarda en `config/user_settings.json`.
 
@@ -81,8 +83,18 @@ Ejemplo de ejecución manual:
 
 ```bash
 python weather_scraper.py --all-pages --location USNY0996
+python weather_scraper.py --all-pages --update-selectors --location USNY0996
 python tools/daily_structure_check.py --location USNY0996 --json
+python tools/daily_structure_check.py --auto-repair --json
 ```
+
+`--update-selectors` / `--auto-repair` activan el **auto-reparado**: si un
+`data-testid` se ha renombrado, el cliente busca en el HTML descargado la ancla
+más parecida (similitud ≥ 0,8), reescribe esa entrada de `config/selectors.json`
+(guardando `selectors.json.bak`) y vuelve a verificar. Si la página cambió de
+verdad y no hay candidato razonable, no toca el registro y sigue emitiendo
+`CRITICAL_CHANGE_DETECTED`. La interfaz aplica este auto-reparado al arrancar y
+cada vez que pulsas **Update Weather**.
 
 Códigos de salida del chequeo diario: `0` OK, `1` `CRITICAL_CHANGE_DETECTED`,
 `2` no se pudo ejecutar. El histórico se acumula en
@@ -101,12 +113,13 @@ Hay tres formas equivalentes; elige la de tu plataforma.
 * **Linux / macOS (cron)** — `config/crontab.example`:
 
   ```
-  0 6 * * *   cd /opt/weather-channel-desktop && python3 tools/daily_structure_check.py --location USNY0996
+  0 6 * * *   cd /opt/weather-channel-desktop && python3 tools/daily_structure_check.py --auto-repair --location USNY0996
   ```
 
 * **OpenHands (automatización)** — `config/daily_check.example.json` define un
-  cron diario que ejecuta el chequeo y, ante `CRITICAL_CHANGE_DETECTED`, lanza
-  un agente que lee el reporte, propone los selectores corregidos y abre un PR.
+  cron diario que ejecuta el chequeo con auto-reparado y, solo si un selector
+  cambió sin un reemplazo razonable (`CRITICAL_CHANGE_DETECTED`), lanza un
+  agente que lee el reporte, propone los selectores corregidos y abre un PR.
 
 ## Pruebas
 

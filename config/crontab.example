@@ -8,4 +8,4 @@
 # are kept under logs/snapshots/.
 
 # minute hour day month weekday   command
-0 6 * * *   cd /opt/weather-channel-desktop && /usr/bin/python3 tools/daily_structure_check.py --location USNY0996 >> logs/cron.log 2>&1
+0 6 * * *   cd /opt/weather-channel-desktop && /usr/bin/python3 tools/daily_structure_check.py --auto-repair --location USNY0996 >> logs/cron.log 2>&1

@@ -62,6 +62,7 @@ SIDEBAR_ITEMS = (
     ("Extended Forecast", "daily"),
     ("Weather Maps", "maps"),
     ("Settings", "settings"),
+    ("Update Weather", "update"),
 )
 
 UNIT_CELSIUS = "C"
@@ -289,6 +290,9 @@ class WeatherChannelDesktop:
         return header
 
     def show_view(self, key: str) -> None:
+        if key == "update":
+            self.update_weather()
+            return
         self.active_view = key
         for nav_key, btn in self._nav_buttons.items():
             btn.configure(relief="sunken" if nav_key == key else "raised", bg=BG_PANEL if nav_key == key else BG_BUTTON)
@@ -299,6 +303,13 @@ class WeatherChannelDesktop:
             "maps": self.render_maps,
             "settings": self.render_settings,
         }.get(key, self.render_current)()
+
+    def update_weather(self) -> None:
+        """Refresh the forecast and re-sync the selectors with the live site."""
+        self.show_view("weather")
+        self._set_status("Updating weather and page structure...")
+        self.refresh_weather()
+        self.check_structure_async(notify=False)
 
     def render_current(self) -> None:
         self._clear_content()
@@ -458,7 +469,7 @@ class WeatherChannelDesktop:
 
         tk.Label(body, text="Data & maintenance", font=FONT_SECTION, bg=BG_CONTENT, fg=NAVY).pack(anchor="w", pady=(18, 0))
         tk.Button(body, text="Refresh weather now", font=FONT_UI, bg=BG_BUTTON, command=self.refresh_weather).pack(anchor="w", padx=12, pady=(6, 2))
-        tk.Button(body, text="Verify page structure (watchdog)", font=FONT_UI, bg=BG_BUTTON, command=lambda: self.check_structure_async(notify=True)).pack(anchor="w", padx=12, pady=2)
+        tk.Button(body, text="Re-sync page structure (auto-repair)", font=FONT_UI, bg=BG_BUTTON, command=lambda: self.check_structure_async(notify=True)).pack(anchor="w", padx=12, pady=2)
         tk.Button(body, text="Open log folder", font=FONT_UI, bg=BG_BUTTON, command=self._open_log_folder).pack(anchor="w", padx=12, pady=2)
 
         tk.Label(
@@ -601,17 +612,21 @@ class WeatherChannelDesktop:
     def check_structure_async(self, notify: bool = False) -> None:
         location_id = self.location.place_id if self.location and self.location.place_id else "USNY0996"
 
-        def done(results, error) -> None:
+        def done(sync, error) -> None:
             if error is not None:
                 self.lbl_watchdog.configure(text="check failed", fg=INK_SOFT)
                 if notify:
                     messagebox.showwarning("Structure Watchdog", f"Could not verify the page structure:\n{error}", parent=self.root)
                 return
+            results = sync.results
+            updates = sync.updates
             critical = [r for r in results if r.status == STATUS_CRITICAL]
             warnings = [r for r in results if r.status != STATUS_CRITICAL and (r.missing_critical or r.missing_optional)]
+            if updates:
+                LOGGER.info("Selector registry re-synced: %s", ", ".join(f"{u.page}/{u.name}" for u in updates))
             if critical:
                 self.lbl_watchdog.configure(text=f"CRITICAL on {critical[0].page}", fg="#CC0000")
-                self._report_critical(critical[0])
+                self._report_critical(critical[0], updates)
             elif warnings:
                 self.lbl_watchdog.configure(text="warning", fg="#B25A00")
             else:
@@ -619,20 +634,34 @@ class WeatherChannelDesktop:
             if hasattr(self, "lbl_settings_watchdog"):
                 self.lbl_settings_watchdog.configure(text=self.lbl_watchdog.cget("text"))
             if notify and not critical:
-                self._set_status("Structure check passed" if not warnings else "Structure check: optional selectors missing")
+                if updates:
+                    self._set_status(f"Structure re-synced: {len(updates)} selector(s) repaired")
+                    messagebox.showinfo(
+                        "Structure Watchdog",
+                        "The page layout moved. These selectors were re-pointed automatically:\n\n"
+                        + "\n".join(f"{u.page}/{u.name} -> {u.new_selector}" for u in updates),
+                        parent=self.root,
+                    )
+                else:
+                    self._set_status("Structure check passed" if not warnings else "Structure check: optional selectors missing")
 
-        self._run_async(lambda: self.client.check_all(location_id), done)
+        self._run_async(lambda: self.client.sync_structure(location_id), done)
 
-    def _report_critical(self, result) -> None:
+    def _report_critical(self, result, updates=()) -> None:
         report = result.report_path or "(report not written)"
         self._set_status(f"CRITICAL: {result.page} structure changed")
+        repaired = (
+            "\n\nAuto-repair re-pointed: " + ", ".join(f"{u.name} -> {u.new_selector}" for u in updates)
+            if updates
+            else ""
+        )
         messagebox.showerror(
             "Weather Channel Desktop - Maintenance Required",
             "The Weather Channel changed its page structure.\n\n"
             f"Page: {result.page}\n"
             f"Broken selectors: {', '.join(result.missing_critical)}\n\n"
             "A report with the new HTML was written for selector re-training:\n"
-            f"{report}\n\n"
+            f"{report}{repaired}\n\n"
             "Update config/selectors.json, then re-run the watchdog.",
             parent=self.root,
         )

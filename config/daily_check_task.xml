@@ -40,7 +40,7 @@
   <Actions Context="Author">
     <Exec>
       <Command>python</Command>
-      <Arguments>tools\daily_structure_check.py --location USNY0996</Arguments>
+      <Arguments>tools\daily_structure_check.py --auto-repair --location USNY0996</Arguments>
       <WorkingDirectory>C:\weather-channel-desktop</WorkingDirectory>
     </Exec>
   </Actions>

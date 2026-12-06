@@ -12,9 +12,11 @@ import tkinter as tk
 import pytest
 
 from tests.conftest import (
+    ANCHORS_BY_PAGE,
     FakeResponse,
     FakeSession,
     api_rules,
+    build_page_html,
     load_fixture,
 )
 from weather_scraper import WeatherChannelClient
@@ -35,14 +37,27 @@ def tk_root():
 
 @pytest.fixture
 def gui(tk_root, tmp_path, api_payloads, monkeypatch):
+    import json
+
     import weather_desktop
+    from weather_scraper import load_config
 
     monkeypatch.setattr(weather_desktop, "SETTINGS_PATH", tmp_path / "config" / "user_settings.json")
     monkeypatch.setattr(WeatherChannelClient, "discover_api_key", lambda self: None)
-    pages = {"today": load_fixture("weather_today_ok.html")}
+    pages = {
+        "today": load_fixture("weather_today_ok.html"),
+        "hourbyhour": build_page_html("hourbyhour", ANCHORS_BY_PAGE["hourbyhour"]),
+        "tenday": build_page_html("tenday", ANCHORS_BY_PAGE["tenday"]),
+    }
+    config_path = tmp_path / "selectors.json"
+    config_path.write_text(json.dumps(load_config(), indent=2), encoding="utf-8")
     rules = api_rules(api_payloads, pages)
     rules["/weather/today/"] = FakeResponse(text=load_fixture("weather_today_ok.html"))
-    client = WeatherChannelClient(session=FakeSession(rules=rules), log_dir=tmp_path / "logs")
+    client = WeatherChannelClient(
+        session=FakeSession(rules=rules),
+        config_path=config_path,
+        log_dir=tmp_path / "logs",
+    )
     app = weather_desktop.WeatherChannelDesktop(tk_root, client=client)
     return app
 
@@ -52,7 +67,18 @@ def test_window_uses_xp_luna_colours(gui):
 
 
 def test_sidebar_exposes_all_sections(gui):
-    assert set(gui._nav_buttons) == {"weather", "hourly", "daily", "maps", "settings"}
+    assert set(gui._nav_buttons) == {"weather", "hourly", "daily", "maps", "settings", "update"}
+
+
+def test_update_weather_sits_below_settings(gui):
+    labels = [gui._nav_buttons[key].cget("text").strip() for key in gui._nav_buttons]
+    assert labels[-2:] == ["Settings", "Update Weather"]
+
+
+def test_update_weather_button_refreshes_forecast(gui):
+    gui._nav_buttons["update"].invoke()
+    assert gui.active_view == "weather"
+    assert gui.lbl_status.cget("text") != "Ready"
 
 
 def test_every_view_renders_without_error(gui):

@@ -20,10 +20,12 @@ from __future__ import annotations
 import json
 import logging
 import re
+import shutil
 import time
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 
@@ -48,6 +50,10 @@ BROWSER_UA = (
 
 # weather.com occasionally rate limits rapid successive requests.
 RETRY_STATUSES = {429, 500, 502, 503, 504}
+
+# A missing anchor is only re-pointed at a live one when the names are this
+# similar; anything below the threshold is treated as a real layout change.
+SELECTOR_MATCH_THRESHOLD = 0.8
 
 
 class WeatherError(RuntimeError):
@@ -254,6 +260,48 @@ class VerificationResult:
             "missing_optional": self.missing_optional,
             "report_path": self.report_path,
             "error": self.error,
+        }
+
+
+@dataclass(frozen=True)
+class SelectorUpdate:
+    """A registry entry re-pointed at an anchor found on the live page."""
+
+    page: str
+    name: str
+    old_selector: str
+    new_selector: str
+    critical: bool
+    score: float
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "page": self.page,
+            "name": self.name,
+            "old_selector": self.old_selector,
+            "new_selector": self.new_selector,
+            "critical": self.critical,
+            "score": self.score,
+        }
+
+
+@dataclass
+class StructureSync:
+    """Outcome of a check-and-repair pass over the monitored pages."""
+
+    results: list[VerificationResult] = field(default_factory=list)
+    updates: list[SelectorUpdate] = field(default_factory=list)
+    config_path: str | None = None
+
+    @property
+    def critical(self) -> list[VerificationResult]:
+        return [result for result in self.results if result.is_critical]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "config_path": self.config_path,
+            "results": [result.to_dict() for result in self.results],
+            "updates": [update.to_dict() for update in self.updates],
         }
 
 
@@ -491,13 +539,9 @@ class WeatherChannelClient:
         carries ``status == CRITICAL_CHANGE_DETECTED`` and a report file with
         the raw HTML is written to ``logs/``.
         """
-        page_config = self.config["pages"].get(page)
-        if page_config is None:
-            raise WeatherError(f"unknown page '{page}'")
-
+        page_config = self._page_config(page)
         url = page_config["url_template"].format(location_id=location_id)
-        checked_at = datetime.now(UTC).isoformat(timespec="seconds")
-        result = VerificationResult(page=page, url=url, status=STATUS_OK, checked_at=checked_at)
+        result = self._new_result(page, url)
 
         try:
             response = self._get(url)
@@ -507,8 +551,93 @@ class WeatherChannelClient:
             LOGGER.warning("Could not verify %s: %s", page, exc)
             return result
 
-        result.http_status = response.status_code
         html = response.text
+        result = self._analyze_html(result, page_config, html, response.status_code)
+        return self._finalize(result, page_config, html)
+
+    def sync_structure(
+        self,
+        location_id: str = "USNY0996",
+        pages: Sequence[str] | None = None,
+        apply: bool = True,
+    ) -> StructureSync:
+        """Check every page and re-point moved selectors at the live anchors.
+
+        A renamed ``data-testid`` is repaired automatically when a close match
+        exists in the fetched HTML; the registry is rewritten (with a ``.bak``
+        copy) and the result reports no drift for that page. Layouts that
+        cannot be matched are left untouched and still raise
+        ``CRITICAL_CHANGE_DETECTED``.
+        """
+        sync = StructureSync()
+        for page in pages or list(self.config["pages"]):
+            page_config = self._page_config(page)
+            url = page_config["url_template"].format(location_id=location_id)
+            result = self._new_result(page, url)
+
+            try:
+                response = self._get(url)
+            except WeatherError as exc:
+                result.status = STATUS_WARNING
+                result.error = str(exc)
+                LOGGER.warning("Could not verify %s: %s", page, exc)
+                sync.results.append(result)
+                continue
+
+            html = response.text
+            result = self._analyze_html(result, page_config, html, response.status_code)
+            updates = _plan_selector_updates(page, page_config, result, discover_testids(html))
+            if updates:
+                for update in updates:
+                    _apply_selector_update(page_config, update)
+                sync.updates.extend(updates)
+                result = self._analyze_html(
+                    self._new_result(page, url), page_config, html, response.status_code
+                )
+            sync.results.append(self._finalize(result, page_config, html))
+
+        if sync.updates and apply:
+            sync.config_path = str(self.save_config())
+        return sync
+
+    def save_config(self) -> Path:
+        """Persist the in-memory registry, keeping the previous copy as ``.bak``."""
+        path = Path(self.config_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.exists():
+            shutil.copyfile(path, path.with_name(path.name + ".bak"))
+        self.config["version"] = int(self.config.get("version", 1)) + 1
+        self.config["updated"] = datetime.now(UTC).strftime("%Y-%m-%d")
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(self.config, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        tmp.replace(path)
+        LOGGER.info("Selector registry updated: %s", path)
+        return path
+
+    def _page_config(self, page: str) -> dict[str, Any]:
+        page_config = self.config["pages"].get(page)
+        if page_config is None:
+            raise WeatherError(f"unknown page '{page}'")
+        return page_config
+
+    @staticmethod
+    def _new_result(page: str, url: str) -> VerificationResult:
+        return VerificationResult(
+            page=page,
+            url=url,
+            status=STATUS_OK,
+            checked_at=datetime.now(UTC).isoformat(timespec="seconds"),
+        )
+
+    @staticmethod
+    def _analyze_html(
+        result: VerificationResult,
+        page_config: dict[str, Any],
+        html: str,
+        http_status: int | None = None,
+    ) -> VerificationResult:
+        """Populate ``result`` from ``html`` without writing any report."""
+        result.http_status = http_status
         soup = BeautifulSoup(html, "html.parser")
 
         critical = page_config.get("critical", [])
@@ -528,26 +657,131 @@ class WeatherChannelClient:
 
         if result.missing_critical and page_config.get("strict", False):
             result.status = STATUS_CRITICAL
+        elif result.missing_critical or result.missing_optional:
+            result.status = STATUS_WARNING
+        else:
+            result.status = STATUS_OK
+        return result
+
+    def _finalize(
+        self,
+        result: VerificationResult,
+        page_config: dict[str, Any],
+        html: str,
+    ) -> VerificationResult:
+        """Write the CRITICAL report or log the outcome, then return the result."""
+        if result.is_critical:
             self.report_writer.write(
                 result,
                 html,
-                selector_config={"page": page, "critical": critical, "optional": optional},
+                selector_config={
+                    "page": result.page,
+                    "critical": page_config.get("critical", []),
+                    "optional": page_config.get("optional", []),
+                },
                 extra={"missing_optional": result.missing_optional},
             )
         elif result.missing_critical or result.missing_optional:
-            result.status = STATUS_WARNING
             LOGGER.warning(
                 "%s: %d critical / %d optional selectors missing",
-                page,
+                result.page,
                 len(result.missing_critical),
                 len(result.missing_optional),
             )
         else:
-            LOGGER.info("%s: structure OK (%d selectors matched)", page, len(result.present))
+            LOGGER.info("%s: structure OK (%d selectors matched)", result.page, len(result.present))
         return result
 
     def check_all(self, location_id: str = "USNY0996") -> list[VerificationResult]:
         return [self.check_structure(page, location_id) for page in self.config["pages"]]
+
+
+# --------------------------------------------------------------------------- #
+# Selector discovery / repair
+# --------------------------------------------------------------------------- #
+def normalize_selector_name(value: str) -> str:
+    """Reduce an anchor name to comparable words (``RadarDriver`` -> ``radar-driver``)."""
+    return re.sub(r"[^a-z0-9]+", "-", (value or "").lower()).strip("-")
+
+
+def discover_testids(html: str) -> list[str]:
+    """Return every ``data-testid`` value present in ``html``, in page order."""
+    soup = BeautifulSoup(html, "html.parser")
+    seen: list[str] = []
+    for node in soup.select("[data-testid]"):
+        value = node.get("data-testid")
+        if value and value not in seen:
+            seen.append(value)
+    return seen
+
+
+def suggest_selector(
+    name: str,
+    testids: Iterable[str],
+    claimed: Iterable[str] = (),
+) -> tuple[str | None, float]:
+    """Find the live anchor that most likely replaced ``name``.
+
+    ``claimed`` holds anchors already used by another registry entry (or by a
+    previous repair) so two entries never collapse onto the same node.
+    Returns ``(testid, score)`` or ``(None, 0.0)`` when nothing is close enough.
+    """
+    target = normalize_selector_name(name)
+    taken = {normalize_selector_name(item) for item in claimed}
+    best: str | None = None
+    best_ratio = 0.0
+    for testid in testids:
+        normalized = normalize_selector_name(testid)
+        if not normalized or normalized in taken:
+            continue
+        ratio = SequenceMatcher(None, target, normalized).ratio()
+        if ratio > best_ratio:
+            best, best_ratio = testid, ratio
+    if best is None or best_ratio < SELECTOR_MATCH_THRESHOLD:
+        return None, 0.0
+    return best, round(best_ratio, 3)
+
+
+def _plan_selector_updates(
+    page: str,
+    page_config: dict[str, Any],
+    result: VerificationResult,
+    testids: Sequence[str],
+) -> list[SelectorUpdate]:
+    critical = page_config.get("critical", [])
+    optional = page_config.get("optional", [])
+    entries = [(entry, True) for entry in critical if entry["name"] in result.missing_critical]
+    entries += [(entry, False) for entry in optional if entry["name"] in result.missing_optional]
+
+    claimed = [
+        entry["name"]
+        for entry in critical + optional
+        if entry["name"] in result.present
+    ]
+    updates: list[SelectorUpdate] = []
+    for entry, is_critical in entries:
+        candidate, score = suggest_selector(entry["name"], testids, claimed)
+        if candidate is None:
+            continue
+        claimed.append(candidate)
+        updates.append(
+            SelectorUpdate(
+                page=page,
+                name=entry["name"],
+                old_selector=entry["selector"],
+                new_selector=f'[data-testid="{candidate}"]',
+                critical=is_critical,
+                score=score,
+            )
+        )
+    return updates
+
+
+def _apply_selector_update(page_config: dict[str, Any], update: SelectorUpdate) -> None:
+    for entry in page_config.get("critical", []) + page_config.get("optional", []):
+        if entry["name"] == update.name and entry["selector"] == update.old_selector:
+            entry["selector"] = update.new_selector
+            return
 
 
 # --------------------------------------------------------------------------- #
@@ -632,6 +866,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--page", default="today", help="page key from config/selectors.json")
     parser.add_argument("--location", default="USNY0996", help="Weather Channel location id")
     parser.add_argument("--all-pages", action="store_true", help="check every configured page")
+    parser.add_argument(
+        "--update-selectors",
+        action="store_true",
+        help="re-point moved selectors at the live anchors and rewrite the registry",
+    )
     parser.add_argument("--log-dir", default=str(DEFAULT_LOG_DIR))
     parser.add_argument("--offline", action="store_true", help="skip network access")
     parser.add_argument("-v", "--verbose", action="store_true")
@@ -643,6 +882,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
 
     client = WeatherChannelClient(log_dir=args.log_dir, offline=args.offline)
+    if args.update_selectors:
+        sync = client.sync_structure(
+            args.location,
+            pages=None if args.all_pages else [args.page],
+        )
+        print(summarize(sync.results))
+        for update in sync.updates:
+            print(
+                f"  [repaired] {update.page}/{update.name}: "
+                f"{update.old_selector} -> {update.new_selector} ({update.score:.2f})"
+            )
+        if sync.config_path:
+            print(f"  registry: {sync.config_path}")
+        return 1 if sync.critical else 0
+
     results = (
         client.check_all(args.location)
         if args.all_pages

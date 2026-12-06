@@ -1,7 +1,7 @@
 {
-  "$comment": "Selector registry for weather.com. 'critical' selectors break the app when missing; 'optional' ones only raise a WARNING. Update this file when a CRITICAL_CHANGE_DETECTED report tells you a selector moved.",
-  "version": 2,
-  "updated": "2026-11-10",
+  "$comment": "Selector registry for weather.com. 'critical' selectors break the app when missing; 'optional' ones only raise a WARNING. sync_structure()/--update-selectors re-points a moved anchor automatically (keeping selectors.json.bak); edit this file by hand only when the report says no close match was found.",
+  "version": 3,
+  "updated": "2026-12-05",
   "pages": {
     "today": {
       "url_template": "https://weather.com/weather/today/l/{location_id}",
@@ -18,7 +18,7 @@
       "optional": [
         { "name": "next-48-hours", "selector": "[data-testid='next-48-hours']", "role": "hourly strip" },
         { "name": "daily-forecast", "selector": "[data-testid='daily-forecast']", "role": "extended daily forecast" },
-        { "name": "DynamicMap", "selector": "[data-testid='DynamicMap']", "role": "weather map container" },
+        { "name": "RadarDriver", "selector": "[data-testid='RadarDriver']", "role": "radar map card" },
         { "name": "header-logo", "selector": "[data-testid='header-logo']", "role": "branding logo" }
       ]
     },
