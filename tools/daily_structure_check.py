@@ -26,6 +26,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+import paths
 from weather_scraper import STATUS_CRITICAL, WeatherChannelClient
 
 EXIT_OK = 0
@@ -58,7 +59,11 @@ def main(argv: list[str] | None = None) -> int:
     log_dir.mkdir(parents=True, exist_ok=True)
     history = log_dir / "structure-check-history.jsonl"
 
-    client = WeatherChannelClient(log_dir=log_dir)
+    paths.sync_user_config()
+    client = WeatherChannelClient(
+        config_path=paths.resolve_config_path(),
+        log_dir=log_dir,
+    )
     try:
         if args.auto_repair:
             sync = client.sync_structure(args.location)
@@ -84,6 +89,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[{result.status}] {result.page} <- {result.url}")
         if result.missing_critical:
             print(f"    broken : {', '.join(result.missing_critical)}")
+        if result.missing_optional:
+            print(f"    optional: {', '.join(result.missing_optional)}")
         if result.report_path:
             print(f"    report : {result.report_path}")
     for update in updates:

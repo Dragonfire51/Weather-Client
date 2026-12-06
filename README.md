@@ -96,6 +96,13 @@ verdad y no hay candidato razonable, no toca el registro y sigue emitiendo
 `CRITICAL_CHANGE_DETECTED`. La interfaz aplica este auto-reparado al arrancar y
 cada vez que pulsas **Update Weather**.
 
+Al arrancar, `paths.sync_user_config()` también actualiza el registro guardado
+en `%APPDATA%\WeatherChannelDesktop\config\selectors.json` cuando el incluido en
+el ejecutable tiene una `version` mayor: reemplaza las páginas conocidas
+(conservando las páginas propias) y guarda `selectors.json.bak`. Así un registro
+antiguo con anclas retiradas, como `DynamicMap`, deja de generar avisos tras
+actualizar la aplicación sin perder las reparaciones manuales.
+
 Códigos de salida del chequeo diario: `0` OK, `1` `CRITICAL_CHANGE_DETECTED`,
 `2` no se pudo ejecutar. El histórico se acumula en
 `logs/structure-check-history.jsonl`.

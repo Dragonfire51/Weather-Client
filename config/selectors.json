@@ -1,7 +1,7 @@
 {
   "$comment": "Selector registry for weather.com. 'critical' selectors break the app when missing; 'optional' ones only raise a WARNING. sync_structure()/--update-selectors re-points a moved anchor automatically (keeping selectors.json.bak); edit this file by hand only when the report says no close match was found.",
-  "version": 3,
-  "updated": "2026-12-05",
+  "version": 4,
+  "updated": "2026-12-06",
   "pages": {
     "today": {
       "url_template": "https://weather.com/weather/today/l/{location_id}",

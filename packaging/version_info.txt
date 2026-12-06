@@ -4,8 +4,8 @@
 # Keep the four-part tuple and the string table in sync when releasing.
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(1, 1, 0, 0),
-    prodvers=(1, 1, 0, 0),
+    filevers=(1, 1, 1, 0),
+    prodvers=(1, 1, 1, 0),
     mask=0x3F,
     flags=0x0,
     OS=0x40004,
@@ -21,12 +21,12 @@ VSVersionInfo(
           [
             StringStruct("CompanyName", "Dragonfire51"),
             StringStruct("FileDescription", "The Weather Channel Desktop"),
-            StringStruct("FileVersion", "1.1.0.0"),
+            StringStruct("FileVersion", "1.1.1.0"),
             StringStruct("InternalName", "WeatherChannelDesktop"),
             StringStruct("LegalCopyright", "Retro clone for educational use. Weather data (c) The Weather Channel."),
             StringStruct("OriginalFilename", "WeatherChannelDesktop.exe"),
             StringStruct("ProductName", "The Weather Channel Desktop"),
-            StringStruct("ProductVersion", "1.1.0.0"),
+            StringStruct("ProductVersion", "1.1.1.0"),
           ],
         )
       ]

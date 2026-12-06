@@ -8,6 +8,8 @@ so writable state (settings, logs) must live in the user profile instead.
 
 from __future__ import annotations
 
+import copy
+import json
 import os
 import sys
 from pathlib import Path
@@ -59,13 +61,73 @@ def resolve_config_path() -> Path:
     return BUNDLED_CONFIG_PATH
 
 
-def seed_user_config() -> Path | None:
-    """Copy the bundled selector registry into the writable data directory once."""
-    if USER_CONFIG_PATH.exists() or not BUNDLED_CONFIG_PATH.exists():
+def merge_selector_configs(user: dict, bundled: dict) -> dict:
+    """Upgrade ``user`` with the registry shipped in ``bundled``.
+
+    Pages present in both copies are replaced wholesale so renamed anchors
+    (``DynamicMap`` -> ``RadarDriver``) do not linger as stale entries. Pages
+    that only exist in the user copy are kept.
+    """
+    merged = copy.deepcopy(user)
+    for key, value in bundled.items():
+        if key != "pages":
+            merged[key] = copy.deepcopy(value)
+    pages = merged.setdefault("pages", {})
+    for page, page_config in bundled.get("pages", {}).items():
+        pages[page] = copy.deepcopy(page_config)
+    return merged
+
+
+def _backup_user_config() -> Path | None:
+    if not USER_CONFIG_PATH.exists():
+        return None
+    backup = USER_CONFIG_PATH.with_suffix(USER_CONFIG_PATH.suffix + ".bak")
+    backup.write_bytes(USER_CONFIG_PATH.read_bytes())
+    return backup
+
+
+def sync_user_config() -> Path | None:
+    """Seed the writable registry, or upgrade it when the bundle is newer.
+
+    An older ``%APPDATA%`` copy is replaced by the bundled registry (a
+    ``selectors.json.bak`` backup is kept). A registry whose ``version`` is
+    equal or newer is left untouched so user repairs survive upgrades.
+    """
+    if not BUNDLED_CONFIG_PATH.exists():
         return None
     USER_CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
-    USER_CONFIG_PATH.write_bytes(BUNDLED_CONFIG_PATH.read_bytes())
+    if not USER_CONFIG_PATH.exists():
+        USER_CONFIG_PATH.write_bytes(BUNDLED_CONFIG_PATH.read_bytes())
+        return USER_CONFIG_PATH
+
+    try:
+        user = json.loads(USER_CONFIG_PATH.read_text(encoding="utf-8"))
+        bundled = json.loads(BUNDLED_CONFIG_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        _backup_user_config()
+        USER_CONFIG_PATH.write_bytes(BUNDLED_CONFIG_PATH.read_bytes())
+        return USER_CONFIG_PATH
+
+    try:
+        user_version = int(user.get("version", 0))
+        bundled_version = int(bundled.get("version", 0))
+    except (TypeError, ValueError):
+        user_version, bundled_version = 0, 1
+
+    if bundled_version <= user_version:
+        return None
+
+    _backup_user_config()
+    USER_CONFIG_PATH.write_text(
+        json.dumps(merge_selector_configs(user, bundled), indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
     return USER_CONFIG_PATH
+
+
+def seed_user_config() -> Path | None:
+    """Backward-compatible alias for :func:`sync_user_config`."""
+    return sync_user_config()
 
 
 DEFAULT_CONFIG_PATH = resolve_config_path()

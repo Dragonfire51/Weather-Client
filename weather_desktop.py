@@ -75,7 +75,7 @@ class WeatherChannelDesktop:
     def __init__(self, root: tk.Tk, client: WeatherChannelClient | None = None):
         self.root = root
         if client is None:
-            paths.seed_user_config()
+            paths.sync_user_config()
             client = WeatherChannelClient(config_path=paths.resolve_config_path())
         self.client = client
         self.settings = self._load_settings()

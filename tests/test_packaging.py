@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import json
 import sys
 from pathlib import Path
 
@@ -63,6 +64,133 @@ def test_seed_user_config_copies_bundled_registry(tmp_path, monkeypatch):
     user.write_text('{"version": 3}', encoding="utf-8")
     assert paths.seed_user_config() is None
     assert user.read_text(encoding="utf-8") == '{"version": 3}'
+
+
+def _bundled_registry() -> dict:
+    return {
+        "version": 3,
+        "updated": "2026-12-05",
+        "pages": {
+            "today": {
+                "url_template": "https://weather.com/weather/today/l/{location_id}",
+                "strict": True,
+                "critical": [
+                    {
+                        "name": "current-conditions",
+                        "selector": "[data-testid='current-conditions']",
+                        "role": "current conditions",
+                    }
+                ],
+                "optional": [
+                    {
+                        "name": "RadarDriver",
+                        "selector": "[data-testid='RadarDriver']",
+                        "role": "radar map card",
+                    }
+                ],
+            }
+        },
+    }
+
+
+def _stale_user_registry() -> dict:
+    return {
+        "version": 2,
+        "pages": {
+            "today": {
+                "url_template": "https://old.example/today/{location_id}",
+                "strict": True,
+                "critical": [
+                    {
+                        "name": "current-conditions",
+                        "selector": "[data-testid='current-conditions']",
+                        "role": "current conditions",
+                    }
+                ],
+                "optional": [
+                    {
+                        "name": "DynamicMap",
+                        "selector": "[data-testid='DynamicMap']",
+                        "role": "weather map container",
+                    }
+                ],
+            },
+            "custom": {"strict": False, "critical": [], "optional": []},
+        },
+    }
+
+
+def test_sync_user_config_upgrades_stale_registry(tmp_path, monkeypatch):
+    bundled_data = _bundled_registry()
+    old_data = _stale_user_registry()
+    bundled = tmp_path / "bundle" / "selectors.json"
+    bundled.parent.mkdir(parents=True)
+    bundled.write_text(json.dumps(bundled_data), encoding="utf-8")
+    user = tmp_path / "data" / "config" / "selectors.json"
+    user.parent.mkdir(parents=True)
+    user.write_text(json.dumps(old_data), encoding="utf-8")
+
+    monkeypatch.setattr(paths, "BUNDLED_CONFIG_PATH", bundled)
+    monkeypatch.setattr(paths, "USER_CONFIG_PATH", user)
+
+    assert paths.sync_user_config() == user
+
+    upgraded = json.loads(user.read_text(encoding="utf-8"))
+    assert upgraded["version"] == 3
+    assert upgraded["pages"]["today"] == bundled_data["pages"]["today"]
+    assert "custom" in upgraded["pages"]
+    backup = user.with_suffix(".json.bak")
+    assert json.loads(backup.read_text(encoding="utf-8")) == old_data
+
+
+def test_sync_user_config_leaves_newer_registry_alone(tmp_path, monkeypatch):
+    bundled = tmp_path / "bundle.json"
+    bundled.write_text(json.dumps({"version": 3, "pages": {}}), encoding="utf-8")
+    user = tmp_path / "user.json"
+    user_data = {"version": 4, "pages": {"today": {"strict": True, "critical": [], "optional": []}}}
+    user.write_text(json.dumps(user_data), encoding="utf-8")
+
+    monkeypatch.setattr(paths, "BUNDLED_CONFIG_PATH", bundled)
+    monkeypatch.setattr(paths, "USER_CONFIG_PATH", user)
+
+    assert paths.sync_user_config() is None
+    assert json.loads(user.read_text(encoding="utf-8")) == user_data
+
+
+def test_sync_user_config_recovers_corrupt_registry(tmp_path, monkeypatch):
+    bundled_data = _bundled_registry()
+    bundled = tmp_path / "bundle.json"
+    bundled.write_text(json.dumps(bundled_data), encoding="utf-8")
+    user = tmp_path / "selectors.json"
+    user.write_text("{not json", encoding="utf-8")
+
+    monkeypatch.setattr(paths, "BUNDLED_CONFIG_PATH", bundled)
+    monkeypatch.setattr(paths, "USER_CONFIG_PATH", user)
+
+    assert paths.sync_user_config() == user
+    assert json.loads(user.read_text(encoding="utf-8")) == bundled_data
+    assert user.with_suffix(".json.bak").read_text(encoding="utf-8") == "{not json"
+
+
+def test_client_loads_upgraded_registry(tmp_path, monkeypatch):
+    from weather_scraper import WeatherChannelClient
+
+    bundled = tmp_path / "bundle" / "selectors.json"
+    bundled.parent.mkdir(parents=True)
+    bundled.write_text(json.dumps(_bundled_registry()), encoding="utf-8")
+    user = tmp_path / "data" / "config" / "selectors.json"
+    user.parent.mkdir(parents=True)
+    user.write_text(json.dumps(_stale_user_registry()), encoding="utf-8")
+
+    monkeypatch.setattr(paths, "BUNDLED_CONFIG_PATH", bundled)
+    monkeypatch.setattr(paths, "USER_CONFIG_PATH", user)
+
+    paths.sync_user_config()
+    client = WeatherChannelClient(config_path=paths.resolve_config_path(), log_dir=tmp_path / "logs")
+
+    optional = [entry["name"] for entry in client.config["pages"]["today"]["optional"]]
+    assert optional == ["RadarDriver"]
+    assert "custom" in client.config["pages"]
 
 
 def test_resolve_config_prefers_user_copy(tmp_path, monkeypatch):

@@ -854,6 +854,8 @@ def summarize(results: Iterable[VerificationResult]) -> str:
         lines.append(f"[{result.status}] {result.page} <- {result.url}")
         if result.missing_critical:
             lines.append(f"    broken: {', '.join(result.missing_critical)}")
+        if result.missing_optional:
+            lines.append(f"    optional: {', '.join(result.missing_optional)}")
         if result.report_path:
             lines.append(f"    report: {result.report_path}")
     return "\n".join(lines)
@@ -881,7 +883,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
 
-    client = WeatherChannelClient(log_dir=args.log_dir, offline=args.offline)
+    paths.sync_user_config()
+    client = WeatherChannelClient(
+        config_path=paths.resolve_config_path(),
+        log_dir=args.log_dir,
+        offline=args.offline,
+    )
     if args.update_selectors:
         sync = client.sync_structure(
             args.location,

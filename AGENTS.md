@@ -49,6 +49,12 @@ python -m ruff check .                          # lint (must be clean)
   and from the sidebar's **Update Weather** item (below Settings); the CLI
   exposes it as `--update-selectors` / `daily_structure_check.py --auto-repair`.
   Unmatched layouts still raise CRITICAL and are never rewritten.
+* `paths.sync_user_config()` seeds the writable registry and upgrades it when
+  the bundled `version` is newer. Known pages are replaced, user-only pages are
+  kept, and `selectors.json.bak` is written; a same/newer user version is never
+  clobbered. This migrates old `%APPDATA%` registries (e.g. the retired
+  `DynamicMap` anchor) after an app update. Call it before constructing a
+  client in every entry point.
 * The UI must stay standard-library Tkinter; only the data layer uses
   `requests`/`beautifulsoup4`.
 
