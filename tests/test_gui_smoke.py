@@ -7,6 +7,7 @@ Skipped automatically when no display is available (CI without Xvfb). Run with::
 
 from __future__ import annotations
 
+import time
 import tkinter as tk
 
 import pytest
@@ -100,6 +101,19 @@ def test_update_weather_button_refreshes_forecast(gui):
     gui._nav_buttons["update"].invoke()
     assert gui.active_view == "healthy"
     assert gui.lbl_status.cget("text") != "Ready"
+
+
+def test_weather_refresh_finishes_while_structure_check_is_busy(gui):
+    gui._busy = True  # simulate a slow structure check holding the generic queue
+    gui.refresh_weather()
+    for _ in range(100):
+        gui._drain_weather()
+        if gui.current is not None:
+            break
+        time.sleep(0.01)
+    assert gui.current is not None
+    assert gui.lbl_status.cget("text").startswith("Updated for")
+    assert gui._busy is True
 
 
 def test_every_submenu_renders_without_error(gui):

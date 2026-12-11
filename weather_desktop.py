@@ -1167,8 +1167,12 @@ class WeatherChannelDesktop:
         self.icons: dict[str, tk.PhotoImage] = {}
         self.active_view = "healthy"
         self._results: queue.Queue = queue.Queue()
+        self._weather_results: queue.Queue = queue.Queue()
         self._pending: list[tuple] = []
         self._busy = False
+        self._weather_token = 0
+        self._weather_inflight = 0
+        self._structure_running = False
 
         self._build_window()
         self._load_icons()
@@ -1177,8 +1181,7 @@ class WeatherChannelDesktop:
         self._build_status_bar()
         self.show_view("healthy")
 
-        self.root.after(200, self.refresh_weather)
-        self.root.after(400, lambda: self.check_structure_async(notify=True))
+        self.root.after(200, lambda: self.refresh_weather(on_done=lambda: self.check_structure_async(notify=True)))
 
     # ------------------------------------------------------------------ #
     # Window scaffolding
@@ -1401,44 +1404,48 @@ class WeatherChannelDesktop:
     # ------------------------------------------------------------------ #
     # Threading helpers
     # ------------------------------------------------------------------ #
-    def _run_async(self, work, on_done=None) -> None:
+    def _run_async(self, work, on_done=None, *, quiet: bool = False) -> None:
         """Run ``work`` in a worker thread, deliver its result to ``on_done``.
 
-        Requests are serialised: a call made while another is in flight is
-        queued rather than dropped.
+        Non-quiet tasks are serialised: a call made while another is in flight is
+        queued rather than dropped. Quiet tasks still use the queue but never
+        overwrite the status bar with their progress.
         """
         if self._busy:
-            self._pending.append((work, on_done))
-            self._set_status("Queued...")
+            self._pending.append((work, on_done, quiet))
+            if not quiet:
+                self._set_status("Queued...")
             return
         self._busy = True
-        self._set_status("Contacting weather.com...")
+        if not quiet:
+            self._set_status("Contacting weather.com...")
 
         def runner() -> None:
             try:
-                self._results.put((on_done, work(), None))
+                self._results.put((on_done, work(), None, quiet))
             except Exception as exc:  # noqa: BLE001 - surfaced to the UI
-                self._results.put((on_done, None, exc))
+                self._results.put((on_done, None, exc, quiet))
 
         threading.Thread(target=runner, daemon=True).start()
         self.root.after(60, self._drain_results)
 
     def _drain_results(self) -> None:
         try:
-            callback, result, error = self._results.get_nowait()
+            callback, result, error, quiet = self._results.get_nowait()
         except queue.Empty:
             self.root.after(60, self._drain_results)
             return
         self._busy = False
         if error is not None:
-            self._set_status(f"Error: {error}")
+            if not quiet:
+                self._set_status(f"Error: {error}")
             if not isinstance(error, WeatherError):
                 LOGGER.error("Background task failed", exc_info=error)
         if callback is not None:
             callback(result, error)
         if self._pending:
-            work, on_done = self._pending.pop(0)
-            self._run_async(work, on_done)
+            work, on_done, quiet = self._pending.pop(0)
+            self._run_async(work, on_done, quiet=quiet)
 
     def _set_status(self, text: str) -> None:
         self.lbl_status.configure(text=text)
@@ -1506,9 +1513,7 @@ class WeatherChannelDesktop:
     def update_weather(self) -> None:
         """Refresh the forecast and re-sync the selectors with the live site."""
         self.show_view("healthy")
-        self._set_status("Updating weather and page structure...")
-        self.refresh_weather()
-        self.check_structure_async(notify=False)
+        self.refresh_weather(on_done=lambda: self.check_structure_async(notify=False))
 
     def _page_columns(self) -> tuple[tk.Frame, tk.Frame]:
         body = tk.Frame(self.content_area, bg=BG_CONTENT)
@@ -1938,11 +1943,14 @@ class WeatherChannelDesktop:
     # ------------------------------------------------------------------ #
     # Data loading
     # ------------------------------------------------------------------ #
-    def refresh_weather(self) -> None:
+    def refresh_weather(self, on_done=None) -> None:
         if self.location is None:
             self._set_status("No location selected. Use [Change Location] to pick one.")
             return
         location = self.location
+        self._weather_token += 1
+        token = self._weather_token
+        self._set_status("Updating weather...")
 
         def work():
             return (
@@ -1951,25 +1959,57 @@ class WeatherChannelDesktop:
                 self.client.get_daily(location, 7),
             )
 
-        def done(result, error) -> None:
+        def runner() -> None:
+            try:
+                self._weather_results.put((token, work(), None, on_done))
+            except Exception as exc:  # noqa: BLE001 - surfaced to the UI
+                self._weather_results.put((token, None, exc, on_done))
+
+        self._weather_inflight += 1
+        threading.Thread(target=runner, daemon=True).start()
+        self._schedule_weather_drain()
+
+    def _schedule_weather_drain(self) -> None:
+        try:
+            self.root.after(60, self._drain_weather)
+        except tk.TclError:  # root destroyed while a request was in flight
+            pass
+
+    def _drain_weather(self) -> None:
+        try:
+            token, result, error, on_done = self._weather_results.get_nowait()
+        except queue.Empty:
+            if self._weather_inflight:
+                self._schedule_weather_drain()
+            return
+        self._weather_inflight -= 1
+        if token == self._weather_token:
             if error is not None:
                 self._set_status(f"Weather request failed: {error}")
-                return
-            self.current, self.hourly, self.daily = result
-            observed = self.current.observed_at or datetime.now().strftime("%I:%M %p").lstrip("0")
-            self.lbl_updated.configure(text=f"Updated: {observed}")
-            self._set_status(f"Updated for {location.label}")
-            self.show_view(self.active_view)
-
-        self._run_async(work, done)
+                if not isinstance(error, WeatherError):
+                    LOGGER.error("Weather request failed", exc_info=error)
+            else:
+                self.current, self.hourly, self.daily = result
+                observed = self.current.observed_at or datetime.now().strftime("%I:%M %p").lstrip("0")
+                self.lbl_updated.configure(text=f"Updated: {observed}")
+                self._set_status(f"Updated for {self._location_heading(self.location) if self.location else 'your location'}")
+                self.show_view(self.active_view)
+            if on_done is not None:
+                on_done()
+        if self._weather_inflight or not self._weather_results.empty():
+            self._schedule_weather_drain()
 
     # ------------------------------------------------------------------ #
     # Structure watchdog
     # ------------------------------------------------------------------ #
     def check_structure_async(self, notify: bool = False) -> None:
+        if self._structure_running:
+            return
+        self._structure_running = True
         location_id = self.location.place_id if self.location and self.location.place_id else "USNY0996"
 
         def done(sync, error) -> None:
+            self._structure_running = False
             if error is not None:
                 self.lbl_watchdog.configure(text="check failed", fg=INK_SOFT)
                 if notify:
@@ -2002,7 +2042,7 @@ class WeatherChannelDesktop:
                 else:
                     self._set_status("Structure check passed" if not warnings else "Structure check: optional selectors missing")
 
-        self._run_async(lambda: self.client.sync_structure(location_id), done)
+        self._run_async(lambda: self.client.sync_structure(location_id), done, quiet=True)
 
     def _report_critical(self, result, updates=()) -> None:
         report = result.report_path or "(report not written)"
