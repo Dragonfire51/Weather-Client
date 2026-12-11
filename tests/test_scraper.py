@@ -70,6 +70,18 @@ def test_daily_forecast_uses_daytime_daypart(client):
     assert [entry.precip_chance for entry in daily] == [0, 5, 90]
 
 
+def test_map_tile_returns_image_bytes(client):
+    client.session.rules["tile.openstreetmap.org"] = FakeResponse(content=b"\x89PNG\r\n\x1a\n")
+    assert client.get_map_tile(6, 33, 23) == b"\x89PNG\r\n\x1a\n"
+    assert client.session.calls[-1][0] == "https://tile.openstreetmap.org/6/33/23.png"
+
+
+def test_map_tile_failure_is_a_weather_error(client):
+    client.session.rules["tile.openstreetmap.org"] = FakeResponse(status_code=503, content=b"")
+    with pytest.raises(WeatherError):
+        client.get_map_tile(6, 33, 23)
+
+
 def test_api_key_falls_back_to_config_when_discovery_is_offline(tmp_path):
     client = WeatherChannelClient(log_dir=tmp_path, offline=True)
     assert client.api_key == client.config["api"]["key_fallback"]

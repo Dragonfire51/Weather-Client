@@ -8,7 +8,7 @@ automáticamente la estructura HTML de la página para avisar cuando los
 selectores se rompen.
 
 ```
-weather_desktop.py     interfaz Tkinter (12-Hour Forecast, barra lateral, ajustes)
+weather_desktop.py     interfaz Tkinter (panel actual, PollenCast, Hourly, mapa, ajustes)
 weather_scraper.py     cliente de datos + vigilante de estructura
 weather_icons.py       mapeo código de icono -> categoría GIF
 icons/                 sprites pixel-art 48x48 en GIF (se regeneran)
@@ -33,19 +33,30 @@ Solo la biblioteca estándar es necesaria para la interfaz; `requests` y
 
 ## Uso
 
-1. Al abrir, la ventana muestra el **12-Hour Forecast** de la última ubicación
-   guardada (por defecto New York), con hora, icono, condición, temperatura,
-   sensación térmica, probabilidad de precipitación y viento.
-2. Pulsa **Edit Location** para abrir el *Location Manager*, escribe una
-   ciudad o código postal (mínimo 3 caracteres) y selecciona un resultado.
-3. La barra lateral replica las secciones de weather.com: **Home**, **Extended
-   Forecasts**, **Weather Maps**, **Local Traffic**, **Weather News**, **Travel**,
-   **Outdoor Living**, **Green Living Tips**, **Just For Fun**, **Downloads** y
-   **Major League Baseball**. **Settings** y **Update Weather** aparecen como
-   enlaces al pie; **Update Weather** vuelve a pedir el pronóstico y
-   re-sincroniza los selectores con la página real.
-4. En **Settings** puedes alternar entre **°C** y **°F**; la preferencia se
-   guarda en `config/user_settings.json`.
+1. Al abrir, la ventana muestra el panel **Healthy Living** de la última
+   ubicación guardada (por defecto **Verona, Italy**), con condiciones actuales,
+   **PollenCast**, pestañas **36 Hour / 2 Day / Weekend**, mapa centrado en la
+   ubicación y **Weather Details**. La segunda ubicación de la cabecera es
+   **Barcelona, Spain**.
+2. Pulsa **Edit Location** (junto a cualquiera de las dos ubicaciones) para abrir
+   el *Location Manager*, escribe una ciudad o código postal (mínimo 3
+   caracteres) y selecciona un resultado. La ubicación principal alimenta el
+   clima, el pronóstico de días y el mapa.
+3. La barra lateral replica las secciones de weather.com: **Weather News**,
+   **Extended Forecasts**, **Maps & Traffic**, **Driving & Travel**, **Healthy
+   Living**, **Home & Family**, **Sports & Recreation**, **Just For Fun**,
+   **Downloads** y **Local Traffic**. En **Quick Links** están **Driving
+   Conditions**, **Business Travel**, **Pollen & Allergies**, **Exercise &
+   Fitness**, **Golf Course Weather**, **Settings** y **Update Weather**.
+   **Update Weather** queda justo debajo de **Settings** y vuelve a pedir el
+   pronóstico y a re-sincronizar los selectores con la página real.
+4. En **Settings** puedes alternar entre **°C** y **°F**, cambiar la ubicación
+   principal o secundaria y abrir la carpeta de registros. Las preferencias se
+   guardan en `%APPDATA%\WeatherChannelDesktop\config\user_settings.json`
+   (en modo desarrollo, dentro del directorio de datos de `paths.py`).
+5. El mapa usa teselas de **OpenStreetMap** centradas en la ubicación principal.
+   Si no hay conexión, se dibuja un mapa regional de respaldo con el marcador de
+   la ubicación configurada.
 
 ## Fuente de datos
 

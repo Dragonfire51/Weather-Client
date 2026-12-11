@@ -44,6 +44,7 @@ def gui(tk_root, tmp_path, api_payloads, monkeypatch):
 
     monkeypatch.setattr(weather_desktop, "SETTINGS_PATH", tmp_path / "config" / "user_settings.json")
     monkeypatch.setattr(WeatherChannelClient, "discover_api_key", lambda self: None)
+    monkeypatch.setattr(weather_desktop.EuropeMap, "_start_tile_load", lambda self, key, width, height: None)
     pages = {
         "today": load_fixture("weather_today_ok.html"),
         "hourbyhour": build_page_html("hourbyhour", ANCHORS_BY_PAGE["hourbyhour"]),
@@ -66,23 +67,28 @@ def test_window_uses_xp_luna_colours(gui):
     assert gui.root.cget("bg") == "#D6E3F7"
 
 
-def test_sidebar_exposes_all_sections(gui):
+def test_sidebar_matches_weather_com_sections(gui):
     assert set(gui._nav_buttons) == {
-        "weather",
+        "news",
         "daily",
         "maps",
-        "traffic",
-        "news",
         "travel",
-        "outdoor",
-        "green",
+        "healthy",
+        "family",
+        "sports",
         "fun",
         "downloads",
-        "baseball",
+        "traffic",
+        "driving",
+        "business",
+        "pollen",
+        "fitness",
+        "golf",
         "settings",
         "update",
     }
-    assert gui._nav_buttons["weather"].cget("text").strip() == "Home"
+    assert gui._nav_buttons["healthy"].cget("text").strip() == "Healthy Living"
+    assert gui._nav_buttons["news"].cget("text").strip() == "Weather News"
 
 
 def test_update_weather_sits_below_settings(gui):
@@ -92,39 +98,85 @@ def test_update_weather_sits_below_settings(gui):
 
 def test_update_weather_button_refreshes_forecast(gui):
     gui._nav_buttons["update"].invoke()
-    assert gui.active_view == "weather"
+    assert gui.active_view == "healthy"
     assert gui.lbl_status.cget("text") != "Ready"
 
 
-def test_every_view_renders_without_error(gui):
-    for view in ("weather", "hourly", "daily", "maps", "settings"):
-        gui.show_view(view)
-        gui.root.update_idletasks()
-        assert gui.active_view == view
-
-
-def test_home_is_a_twelve_hour_forecast_table(gui):
-    gui.show_view("weather")
-    gui.root.update_idletasks()
-    assert hasattr(gui, "forecast_table")
-    assert gui.forecast_table.COL_W == 58
-    assert gui.forecast_scrollbar.winfo_exists()
-
-
-def test_hourly_alias_renders_the_same_home_view(gui):
-    gui.show_view("hourly")
-    gui.root.update_idletasks()
-    assert gui.active_view == "hourly"
-    assert hasattr(gui, "forecast_table")
-
-
-def test_all_sidebar_sections_render(gui):
+def test_every_submenu_renders_without_error(gui):
     for key in gui._nav_buttons:
         if key == "update":
             continue
         gui.show_view(key)
         gui.root.update_idletasks()
         assert gui.active_view == key
+        assert gui.content_area.winfo_children()
+
+
+def test_home_has_current_pollen_hourly_map_and_details(gui):
+    gui.show_view("healthy")
+    gui.root.update_idletasks()
+    assert gui.current_panel.winfo_exists()
+    assert gui.pollen_panel.winfo_exists()
+    assert gui.hourly_panel.winfo_exists()
+    assert gui.map_panel.winfo_exists()
+    assert gui.details_panel.winfo_exists()
+    assert gui.hourly_panel.TABS == ("36 Hour", "2 Day", "Weekend")
+    assert not hasattr(gui, "ad_panel")
+
+
+def test_hourly_tabs_switch(gui):
+    gui.show_view("healthy")
+    gui.root.update_idletasks()
+    for tab in gui.hourly_panel.TABS:
+        gui.hourly_panel.set_tab(tab)
+        assert gui.hourly_panel.tab == tab
+
+
+def test_current_panel_uses_loaded_weather(gui, api_payloads):
+    gui.current = gui.client.get_current(gui.location)
+    gui.hourly = gui.client.get_hourly(gui.location, 3)
+    gui.daily = gui.client.get_daily(gui.location, 3)
+    gui.show_view("healthy")
+    gui.root.update_idletasks()
+    assert "Partly Cloudy" in gui.current_panel.condition_label.cget("text")
+    assert gui.current_panel.temp_label.cget("text") != "--"
+    assert gui.current_panel.feels_label.cget("text").startswith("Feels Like:")
+
+
+def test_daily_table_has_seven_columns(gui, api_payloads):
+    gui.daily = gui.client.get_daily(gui.location, 7)
+    gui.show_view("daily")
+    gui.root.update_idletasks()
+    assert gui.daily_table.COL_W == 54
+    assert len(gui.daily_table.entries) == len(gui.daily)
+
+
+def test_map_and_forecast_use_the_primary_location(gui):
+    from weather_scraper import Location
+
+    location = Location.from_dict({"display_name": "Santiago", "place_id": "p1", "country": "Chile"})
+    gui.location = location
+    gui.show_view("healthy")
+    gui.root.update_idletasks()
+    assert gui.map_panel.map.app.location is location
+    assert gui.current_panel.app.location is location
+    gui.show_view("daily")
+    gui.root.update_idletasks()
+
+    def labels(widget):
+        for child in widget.winfo_children():
+            if isinstance(child, tk.Label):
+                yield child
+            yield from labels(child)
+
+    assert any("Santiago" in label.cget("text") for label in labels(gui.content_area))
+
+
+def test_weather_alias_renders_home(gui):
+    gui.show_view("weather")
+    gui.root.update_idletasks()
+    assert gui.active_view == "healthy"
+    assert gui._nav_buttons["healthy"]._selected
 
 
 def test_unit_toggle_switches_celsius_and_fahrenheit(gui):
@@ -151,6 +203,19 @@ def test_set_location_updates_header_and_persists(gui, api_payloads):
     assert saved["location"]["display_name"] == "Santiago"
 
 
+def test_set_secondary_location_updates_header_and_persists(gui, api_payloads):
+    from weather_scraper import Location
+
+    gui.set_location(Location.from_dict({"display_name": "Barcelona", "place_id": "p2", "country": "Spain"}), target="secondary")
+    assert "Barcelona" in gui.lbl_secondary_location.cget("text")
+    import json
+
+    import weather_desktop
+
+    saved = json.loads(weather_desktop.SETTINGS_PATH.read_text())
+    assert saved["secondary_location"]["display_name"] == "Barcelona"
+
+
 def test_location_manager_opens_and_closes(gui):
     before = len(gui.root.winfo_children())
     gui.open_location_manager()
@@ -168,8 +233,10 @@ def test_icon_set_is_loaded(gui):
     assert gui.icons["sunny"].width() == 48
 
 
-def test_first_run_uses_new_york_and_twelve_hour_home(gui):
+def test_first_run_uses_verona_barcelona_and_healthy_living(gui):
     assert gui.location is not None
-    assert "New York" in gui.lbl_location.cget("text")
-    assert gui.active_view == "weather"
-    assert gui._nav_buttons["weather"].cget("text").strip() == "Home"
+    assert "Verona" in gui.lbl_location.cget("text")
+    assert "Barcelona" in gui.lbl_secondary_location.cget("text")
+    assert gui.unit == "F"
+    assert gui.active_view == "healthy"
+    assert gui._nav_buttons["healthy"].cget("text").strip() == "Healthy Living"

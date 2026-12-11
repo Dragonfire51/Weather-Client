@@ -7,7 +7,7 @@ a weather.com data client and an HTML-structure watchdog.
 
 | Path | Purpose |
 | --- | --- |
-| `weather_desktop.py` | Tkinter UI (weather.com 2008-style chrome, 12-Hour Forecast canvas table, sidebar sections, Location Manager modal, °C/°F setting) |
+| `weather_desktop.py` | Tkinter UI (weather.com 2008-style chrome, current/PollenCast/Hourly dashboard, OpenStreetMap panel, sidebar sections, Location Manager modal, °C/°F setting) |
 | `weather_scraper.py` | Data client (api.weather.com) + `CRITICAL_CHANGE_DETECTED` verifier + report writer |
 | `weather_icons.py` | icon-code → GIF category mapping |
 | `icons/*.gif` | generated pixel-art sprites (48×48) |
@@ -57,11 +57,17 @@ python -m ruff check .                          # lint (must be clean)
   client in every entry point.
 * The UI must stay standard-library Tkinter; only the data layer uses
   `requests`/`beautifulsoup4`.
-* The home view is a canvas-drawn **12-Hour Forecast** grid (58 px columns,
-  ten visible at 800 px, custom XP scrollbar) with feels-like, precipitation
-  and wind rows. The sidebar mirrors the weather.com sections; **Settings** and
-  **Update Weather** are footer links. Icons are generated at 48×48 with
-  transparency index 0 and outlined clouds so they read on white panels.
+* The home view is the **Healthy Living** dashboard: current conditions,
+  PollenCast, Hourly tabs (36 Hour / 2 Day / Weekend), a location-centred
+  OpenStreetMap panel and Weather Details. The sidebar mirrors the weather.com
+  sections; **Settings** and **Update Weather** are Quick Links (Update Weather
+  immediately below Settings). Icons are generated at 48×48 with transparency
+  index 0 and outlined clouds so they read on white panels.
+* The map is centred on the **primary** location. `EuropeMap` fetches
+  OpenStreetMap tiles through `WeatherChannelClient.get_map_tile` in a
+  background thread and falls back to a drawn regional map when offline. The
+  configured primary location also drives the current conditions, hourly tabs
+  and 7-day forecast.
 
 ## Testing conventions
 

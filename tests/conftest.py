@@ -71,10 +71,11 @@ def load_fixture(name: str) -> str:
 
 
 class FakeResponse:
-    def __init__(self, text: str = "", payload: Any = None, status_code: int = 200):
+    def __init__(self, text: str = "", payload: Any = None, status_code: int = 200, content: bytes = b""):
         self.text = text
         self._payload = payload
         self.status_code = status_code
+        self.content = content
 
     def json(self) -> Any:
         if self._payload is None:
@@ -99,7 +100,13 @@ class FakeSession:
         self.headers: dict[str, str] = {}
         self.calls: list[tuple[str, dict[str, Any]]] = []
 
-    def get(self, url: str, params: dict[str, Any] | None = None, timeout: float | None = None) -> FakeResponse:
+    def get(
+        self,
+        url: str,
+        params: dict[str, Any] | None = None,
+        timeout: float | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> FakeResponse:
         self.calls.append((url, params or {}))
         for needle, response in self.rules.items():
             if needle in url:

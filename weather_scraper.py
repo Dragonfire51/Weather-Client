@@ -436,6 +436,23 @@ class WeatherChannelClient:
         except ValueError as exc:  # pragma: no cover - defensive
             raise WeatherError(f"invalid JSON from {url}: {exc}") from exc
 
+    def get_map_tile(self, zoom: int, x: int, y: int) -> bytes:
+        """Fetch a single OpenStreetMap tile for the configured location."""
+        url = f"https://tile.openstreetmap.org/{zoom}/{x}/{y}.png"
+        try:
+            response = self.session.get(
+                url,
+                headers={"User-Agent": "WeatherChannelDesktop/1.2 (+https://github.com/Dragonfire51/Weather-Client)"},
+                timeout=min(self.timeout, 8),
+            )
+            response.raise_for_status()
+        except Exception as exc:
+            raise WeatherError(f"map tile request failed: {exc}") from exc
+        content = getattr(response, "content", None)
+        if not content:
+            raise WeatherError(f"empty map tile from {url}")
+        return content
+
     # -- API key ---------------------------------------------------------- #
     @property
     def api_key(self) -> str:
