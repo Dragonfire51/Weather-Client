@@ -1,16 +1,17 @@
 # The Weather Channel Desktop (cliente Win32 retro en Python)
 
 Un cliente de escritorio que imita la estética de *The Weather Channel Desktop*
-de la era Windows XP (paleta Luna `#D6E3F7` / `#003399`, widgets nativos,
-iconos pixel-art GIF). Extrae datos reales de weather.com, permite buscar
-ciudades por nombre o código postal y vigila automáticamente la estructura HTML
-de la página para avisar cuando los selectores se rompen.
+de la era Windows XP (cabecera azul degradada, barra lateral con secciones,
+tabla de pronóstico tipo weather.com, iconos pixel-art GIF). Extrae datos reales
+de weather.com, permite buscar ciudades por nombre o código postal y vigila
+automáticamente la estructura HTML de la página para avisar cuando los
+selectores se rompen.
 
 ```
-weather_desktop.py     interfaz Tkinter (Win32 retro)
+weather_desktop.py     interfaz Tkinter (12-Hour Forecast, barra lateral, ajustes)
 weather_scraper.py     cliente de datos + vigilante de estructura
 weather_icons.py       mapeo código de icono -> categoría GIF
-icons/                 sprites pixel-art 32x32 en GIF (se regeneran)
+icons/                 sprites pixel-art 48x48 en GIF (se regeneran)
 tools/make_icons.py    generador de iconos (sin dependencias externas)
 tools/daily_structure_check.py   chequeo diario (cron / Task Scheduler)
 config/selectors.json  registro de selectores + configuración de API
@@ -32,14 +33,17 @@ Solo la biblioteca estándar es necesaria para la interfaz; `requests` y
 
 ## Uso
 
-1. Al abrir, la ventana muestra las condiciones actuales de la última ubicación
-   guardada (por defecto New York).
-2. Pulsa **[Change Location]** para abrir el *Location Manager*, escribe una
+1. Al abrir, la ventana muestra el **12-Hour Forecast** de la última ubicación
+   guardada (por defecto New York), con hora, icono, condición, temperatura,
+   sensación térmica, probabilidad de precipitación y viento.
+2. Pulsa **Edit Location** para abrir el *Location Manager*, escribe una
    ciudad o código postal (mínimo 3 caracteres) y selecciona un resultado.
-3. Usa la barra lateral para cambiar entre **Local Weather**, **12-Hour
-   Forecast**, **Extended Forecast**, **Weather Maps** y **Settings**. El botón
-   **Update Weather**, situado debajo de **Settings**, vuelve a pedir el
-   pronóstico y re-sincroniza los selectores con la página real.
+3. La barra lateral replica las secciones de weather.com: **Home**, **Extended
+   Forecasts**, **Weather Maps**, **Local Traffic**, **Weather News**, **Travel**,
+   **Outdoor Living**, **Green Living Tips**, **Just For Fun**, **Downloads** y
+   **Major League Baseball**. **Settings** y **Update Weather** aparecen como
+   enlaces al pie; **Update Weather** vuelve a pedir el pronóstico y
+   re-sincroniza los selectores con la página real.
 4. En **Settings** puedes alternar entre **°C** y **°F**; la preferencia se
    guarda en `config/user_settings.json`.
 

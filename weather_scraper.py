@@ -217,6 +217,9 @@ class HourlyEntry:
     phrase: str
     icon_code: int | None
     precip_chance: int | None
+    feels_like_c: float | None = None
+    wind_direction: str = ""
+    wind_speed_kmh: float | None = None
 
 
 @dataclass
@@ -506,6 +509,9 @@ class WeatherChannelClient:
                     phrase=_pick(data.get("wxPhraseShort") or data.get("narrative"), index) or "",
                     icon_code=_pick(data.get("iconCode"), index),
                     precip_chance=_pick(data.get("precipChance"), index),
+                    feels_like_c=_as_float(_pick(data.get("temperatureFeelsLike"), index)),
+                    wind_direction=_pick(data.get("windDirectionCardinal"), index) or "",
+                    wind_speed_kmh=_as_float(_pick(data.get("windSpeed"), index)),
                 )
             )
         return entries

@@ -67,7 +67,22 @@ def test_window_uses_xp_luna_colours(gui):
 
 
 def test_sidebar_exposes_all_sections(gui):
-    assert set(gui._nav_buttons) == {"weather", "hourly", "daily", "maps", "settings", "update"}
+    assert set(gui._nav_buttons) == {
+        "weather",
+        "daily",
+        "maps",
+        "traffic",
+        "news",
+        "travel",
+        "outdoor",
+        "green",
+        "fun",
+        "downloads",
+        "baseball",
+        "settings",
+        "update",
+    }
+    assert gui._nav_buttons["weather"].cget("text").strip() == "Home"
 
 
 def test_update_weather_sits_below_settings(gui):
@@ -86,6 +101,30 @@ def test_every_view_renders_without_error(gui):
         gui.show_view(view)
         gui.root.update_idletasks()
         assert gui.active_view == view
+
+
+def test_home_is_a_twelve_hour_forecast_table(gui):
+    gui.show_view("weather")
+    gui.root.update_idletasks()
+    assert hasattr(gui, "forecast_table")
+    assert gui.forecast_table.COL_W == 58
+    assert gui.forecast_scrollbar.winfo_exists()
+
+
+def test_hourly_alias_renders_the_same_home_view(gui):
+    gui.show_view("hourly")
+    gui.root.update_idletasks()
+    assert gui.active_view == "hourly"
+    assert hasattr(gui, "forecast_table")
+
+
+def test_all_sidebar_sections_render(gui):
+    for key in gui._nav_buttons:
+        if key == "update":
+            continue
+        gui.show_view(key)
+        gui.root.update_idletasks()
+        assert gui.active_view == key
 
 
 def test_unit_toggle_switches_celsius_and_fahrenheit(gui):
@@ -126,3 +165,11 @@ def test_location_manager_opens_and_closes(gui):
 def test_icon_set_is_loaded(gui):
     assert len(gui.icons) >= 14
     assert "sunny" in gui.icons
+    assert gui.icons["sunny"].width() == 48
+
+
+def test_first_run_uses_new_york_and_twelve_hour_home(gui):
+    assert gui.location is not None
+    assert "New York" in gui.lbl_location.cget("text")
+    assert gui.active_view == "weather"
+    assert gui._nav_buttons["weather"].cget("text").strip() == "Home"

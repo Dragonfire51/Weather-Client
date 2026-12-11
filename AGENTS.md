@@ -7,10 +7,10 @@ a weather.com data client and an HTML-structure watchdog.
 
 | Path | Purpose |
 | --- | --- |
-| `weather_desktop.py` | Tkinter UI (Luna palette, sidebar views, Location Manager modal, °C/°F setting) |
+| `weather_desktop.py` | Tkinter UI (weather.com 2008-style chrome, 12-Hour Forecast canvas table, sidebar sections, Location Manager modal, °C/°F setting) |
 | `weather_scraper.py` | Data client (api.weather.com) + `CRITICAL_CHANGE_DETECTED` verifier + report writer |
 | `weather_icons.py` | icon-code → GIF category mapping |
-| `icons/*.gif` | generated pixel-art sprites (32×32) |
+| `icons/*.gif` | generated pixel-art sprites (48×48) |
 | `tools/make_icons.py` | pure-Python GIF generator (no Pillow) |
 | `tools/daily_structure_check.py` | 24-hour scheduled entry point |
 | `config/selectors.json` | selector registry + API endpoints/keys |
@@ -57,6 +57,11 @@ python -m ruff check .                          # lint (must be clean)
   client in every entry point.
 * The UI must stay standard-library Tkinter; only the data layer uses
   `requests`/`beautifulsoup4`.
+* The home view is a canvas-drawn **12-Hour Forecast** grid (58 px columns,
+  ten visible at 800 px, custom XP scrollbar) with feels-like, precipitation
+  and wind rows. The sidebar mirrors the weather.com sections; **Settings** and
+  **Update Weather** are footer links. Icons are generated at 48×48 with
+  transparency index 0 and outlined clouds so they read on white panels.
 
 ## Testing conventions
 

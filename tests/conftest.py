@@ -148,9 +148,12 @@ def api_payloads() -> dict[str, dict[str, Any]]:
                 "2026-11-10T17:00:00-0300",
             ],
             "temperature": [25, 26, 24],
+            "temperatureFeelsLike": [26, 27, 25],
             "wxPhraseShort": ["M Sunny", "M Sunny", "Sunny"],
             "iconCode": [34, 34, 32],
             "precipChance": [0, 0, 0],
+            "windDirectionCardinal": ["SW", "SSW", "S"],
+            "windSpeed": [11, 13, 9],
         },
         "daily": {
             "dayOfWeek": ["Tuesday", "Wednesday", "Thursday"],

@@ -21,6 +21,7 @@ sys.path.insert(0, str(ROOT))
 from weather_icons import ICON_CATEGORIES
 
 SIZE = 32
+OUTPUT_SIZE = 48
 
 # Index 0 is reserved for transparency.
 PALETTE: list[tuple[int, int, int]] = [
@@ -96,6 +97,16 @@ class Canvas:
         return bytes(c for row in self.pixels for c in row)
 
 
+def upscale(source: Canvas, size: int) -> Canvas:
+    """Nearest-neighbour scale used to publish the sprites at 48x48."""
+    result = Canvas(size)
+    scale = source.size / size
+    for y in range(size):
+        for x in range(size):
+            result.pixels[y][x] = source.pixels[int(y * scale)][int(x * scale)]
+    return result
+
+
 # --------------------------------------------------------------------------- #
 # Drawing primitives shared by the sprites
 # --------------------------------------------------------------------------- #
@@ -114,6 +125,11 @@ def draw_sun(c: Canvas, cx: float, cy: float, r: float = 6.0) -> None:
 
 
 def draw_cloud(c: Canvas, cx: float = 16.0, cy: float = 17.0, scale: float = 1.0) -> None:
+    # Gray outline/shadow first so the white cloud stays visible on white panels.
+    c.disc(cx - 6 * scale, cy, 5.2 * scale + 1.0, G)
+    c.disc(cx, cy - 4 * scale, 6.4 * scale + 1.0, G)
+    c.disc(cx + 6.5 * scale, cy - 0.5 * scale, 4.6 * scale + 1.0, G)
+    c.rect(int(cx - 10 * scale) - 1, int(cy) - 1, int(cx + 9 * scale) + 1, int(cy + 4 * scale) + 1, G)
     c.disc(cx - 6 * scale, cy, 5.2 * scale, W)
     c.disc(cx, cy - 4 * scale, 6.4 * scale, W)
     c.disc(cx + 6.5 * scale, cy - 0.5 * scale, 4.6 * scale, W)
@@ -360,6 +376,8 @@ def write_gif(path: Path, indices: bytes, size: int = SIZE) -> None:
     out += bytes(color_table)
     # Netscape loop extension -> infinite animation (harmless for stills)
     out += b"\x21\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00"
+    # Transparent index 0 so the sprites sit cleanly on the table background.
+    out += b"\x21\xf9\x04\x05\x00\x00\x00\x00"
     out += b"," + struct.pack("<HHHH", 0, 0, size, size) + b"\x00"
     out += bytes([8])  # LZW minimum code size
     compressed = lzw_encode(indices, 8)
@@ -375,8 +393,8 @@ def main() -> int:
     out_dir.mkdir(exist_ok=True)
     for name in ICON_CATEGORIES:
         sprite = SPRITES.get(name, icon_unknown)
-        canvas = sprite()
-        write_gif(out_dir / f"{name}.gif", canvas.flatten())
+        canvas = upscale(sprite(), OUTPUT_SIZE)
+        write_gif(out_dir / f"{name}.gif", canvas.flatten(), size=canvas.size)
         print(f"wrote icons/{name}.gif")
     return 0
 

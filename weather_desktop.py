@@ -16,6 +16,7 @@ import queue
 import sys
 import threading
 import tkinter as tk
+from datetime import datetime
 from tkinter import messagebox
 
 import paths
@@ -37,36 +38,383 @@ LOGGER = logging.getLogger("weather_desktop")
 
 SETTINGS_PATH = paths.SETTINGS_PATH
 
-# --- Windows XP "Luna" palette -------------------------------------------- #
+# --- Windows XP / 2008 weather.com palette -------------------------------- #
 BG_DESKTOP = "#D6E3F7"
-BG_PANEL = "#F0F4F9"
-BG_BUTTON = "#E2EBF5"
+BG_HEADER = "#EAF3FC"
+BG_SIDEBAR = "#F2F7FD"
 BG_CONTENT = "#FFFFFF"
+BG_PANEL = "#F2F7FD"
+BG_BUTTON = "#E8F2FC"
 BG_ROW_ALT = "#F7FAFE"
-NAVY = "#003399"
-INK = "#333333"
-INK_SOFT = "#666666"
+NAVY = "#0A3D7A"
+BLUE_LINK = "#0B4DA2"
+INK = "#111111"
+INK_SOFT = "#555555"
 INK_LABEL = "#555555"
+BORDER = "#8FB0D2"
+TABLE_LINE = "#C9D9EA"
+HEADER_LINE = "#A8C4E0"
 
-FONT_UI = ("MS Sans Serif", 9)
-FONT_UI_BOLD = ("MS Sans Serif", 9, "bold")
-FONT_TITLE = ("MS Sans Serif", 10, "bold")
-FONT_SECTION = ("Arial", 14, "bold")
+FONT_UI = ("Arial", 9)
+FONT_UI_BOLD = ("Arial", 9, "bold")
+FONT_SMALL = ("Arial", 8)
+FONT_SMALL_BOLD = ("Arial", 8, "bold")
+FONT_LINK = ("Arial", 8, "underline")
+FONT_TITLE = ("Arial", 10, "bold")
+FONT_SECTION = ("Arial", 12, "bold")
 FONT_TEMP = ("Arial", 42, "bold")
 FONT_TEMP_SMALL = ("Arial", 20, "bold")
-FONT_LOCATION = ("MS Sans Serif", 11, "bold")
+FONT_LOCATION = ("Arial", 16, "bold")
 
-SIDEBAR_ITEMS = (
-    ("Local Weather", "weather"),
-    ("12-Hour Forecast", "hourly"),
-    ("Extended Forecast", "daily"),
+MAIN_ITEMS = (
+    ("Home", "weather"),
+    ("Extended Forecasts", "daily"),
     ("Weather Maps", "maps"),
-    ("Settings", "settings"),
-    ("Update Weather", "update"),
+    ("Local Traffic", "traffic"),
+    ("Weather News", "news"),
+    ("Travel", "travel"),
+    ("Outdoor Living", "outdoor"),
+    ("Green Living Tips", "green"),
+    ("Just For Fun", "fun"),
+    ("Downloads", "downloads"),
+    ("Major League Baseball", "baseball"),
 )
+UTILITY_ITEMS = (("Settings", "settings"), ("Update Weather", "update"))
+SIDEBAR_ITEMS = MAIN_ITEMS + UTILITY_ITEMS
 
 UNIT_CELSIUS = "C"
 UNIT_FAHRENHEIT = "F"
+
+
+def _blend(first: str, second: str, amount: float) -> str:
+    """Linear blend between two ``#RRGGBB`` colours."""
+    amount = max(0.0, min(1.0, amount))
+    a = tuple(int(first[i : i + 2], 16) for i in (1, 3, 5))
+    b = tuple(int(second[i : i + 2], 16) for i in (1, 3, 5))
+    return "#" + "".join(f"{round(x + (y - x) * amount):02x}" for x, y in zip(a, b))
+
+
+def _vgradient(canvas: tk.Canvas, width: int, top: int, bottom: int, first: str, second: str, tag: str = "bg") -> None:
+    steps = max(1, bottom - top)
+    for offset in range(steps):
+        colour = _blend(first, second, offset / max(1, steps - 1))
+        canvas.create_line(0, top + offset, width, top + offset, fill=colour, tags=tag)
+
+
+class NavButton(tk.Canvas):
+    """A small XP-style toolbar button with a right-pointing arrow."""
+
+    def __init__(
+        self,
+        parent: tk.Widget,
+        text: str,
+        command,
+        *,
+        width: int = 162,
+        height: int = 22,
+        flat: bool = False,
+    ):
+        super().__init__(parent, width=width, height=height, bg=BG_SIDEBAR, highlightthickness=0, bd=0, cursor="hand2")
+        self._text = text
+        self._command = command
+        self._flat = flat
+        self._selected = False
+        self._hover = False
+        self.bind("<Button-1>", lambda _event: self.invoke())
+        self.bind("<Enter>", self._on_enter)
+        self.bind("<Leave>", self._on_leave)
+        self.bind("<Configure>", lambda _event: self._draw())
+        self._draw()
+
+    def invoke(self):
+        return self._command()
+
+    def cget(self, key):
+        if key == "text":
+            return self._text
+        return super().cget(key)
+
+    def configure(self, **kwargs):
+        if "text" in kwargs:
+            self._text = kwargs.pop("text")
+        kwargs.pop("relief", None)
+        kwargs.pop("bg", None)
+        if kwargs:
+            super().configure(**kwargs)
+        self._draw()
+
+    def set_selected(self, selected: bool) -> None:
+        if selected != self._selected:
+            self._selected = selected
+            self._draw()
+
+    def _on_enter(self, _event=None) -> None:
+        self._hover = True
+        self._draw()
+
+    def _on_leave(self, _event=None) -> None:
+        self._hover = False
+        self._draw()
+
+    def _draw(self) -> None:
+        self.delete("all")
+        width = max(int(self.cget("width")), self.winfo_width())
+        height = int(self.cget("height"))
+        if self._flat:
+            colour = NAVY if self._selected else BLUE_LINK
+            self.create_text(8, height // 2, text=self._text, anchor="w", font=FONT_LINK, fill=colour)
+            return
+        if self._selected:
+            fill, outline, text_colour = "#BFD8F0", "#2F6DA8", "#003366"
+        elif self._hover:
+            fill, outline, text_colour = "#DCEBF9", "#5B8FC4", NAVY
+        else:
+            fill, outline, text_colour = "#F4F9FE", "#9DBBD8", INK
+        points = [
+            (5, 1), (width - 5, 1), (width - 1, 5), (width - 1, height - 5),
+            (width - 5, height - 1), (5, height - 1), (1, height - 5), (1, 5),
+        ]
+        self.create_polygon(points, smooth=True, splinesteps=12, fill=fill, outline=outline)
+        self.create_line(6, 2, width - 6, 2, fill="#FFFFFF")
+        self.create_line(6, height - 2, width - 6, height - 2, fill="#D3E2F0")
+        self.create_text(10, height // 2, text=self._text, anchor="w", font=FONT_UI_BOLD, fill=text_colour)
+        self.create_polygon(width - 15, height // 2 - 3, width - 8, height // 2, width - 15, height // 2 + 3, fill="#333333", outline="")
+
+
+
+class ForecastTable(tk.Canvas):
+    """The horizontally scrollable 12-hour forecast grid."""
+
+    COL_W = 58
+    HEADER_H = 40
+    ICON_H = 54
+    COND_H = 34
+    TEMP_H = 40
+    FEELS_H = 30
+    PRECIP_H = 30
+    WIND_H = 46
+    BODY_H = HEADER_H + ICON_H + COND_H + TEMP_H + FEELS_H + PRECIP_H + WIND_H
+
+    def __init__(self, parent: tk.Widget, app: WeatherChannelDesktop):
+        super().__init__(parent, height=self.BODY_H, bg=BG_CONTENT, highlightthickness=0, bd=0)
+        self.app = app
+        self.entries: list[HourlyEntry] = []
+        self.bind("<Configure>", lambda _event: self.redraw())
+        self.bind("<Shift-MouseWheel>", self._on_wheel)
+        self.bind("<Button-4>", lambda _event: self.xview_scroll(-2, "units"))
+        self.bind("<Button-5>", lambda _event: self.xview_scroll(2, "units"))
+
+    def _on_wheel(self, event) -> None:
+        self.xview_scroll(-2 if event.delta > 0 else 2, "units")
+
+    def set_entries(self, entries: list[HourlyEntry]) -> None:
+        self.entries = entries
+        self.redraw()
+
+    def redraw(self) -> None:
+        self.delete("all")
+        width = max(self.winfo_width(), 1)
+        height = max(self.winfo_height(), self.BODY_H)
+        total_width = max(len(self.entries) * self.COL_W, width)
+        self.configure(scrollregion=(0, 0, total_width, max(height, self.BODY_H)))
+
+        _vgradient(self, total_width, self.HEADER_H, max(height, self.BODY_H), "#FFFFFF", "#EDF5FD")
+        for y in range(self.HEADER_H):
+            colour = _blend("#7FAADF", "#3F74B5", y / max(1, self.HEADER_H - 1))
+            self.create_line(0, y, total_width, y, fill=colour)
+
+        if not self.entries:
+            self.create_text(width // 2, self.HEADER_H + 70, text="No hourly data loaded yet.", font=FONT_UI, fill=INK_SOFT)
+            return
+
+        for column in range(len(self.entries) + 1):
+            x = column * self.COL_W
+            self.create_line(x, 0, x, max(height, self.BODY_H), fill=TABLE_LINE)
+        for y in (
+            self.HEADER_H,
+            self.HEADER_H + self.ICON_H,
+            self.HEADER_H + self.ICON_H + self.COND_H,
+            self.HEADER_H + self.ICON_H + self.COND_H + self.TEMP_H,
+            self.HEADER_H + self.ICON_H + self.COND_H + self.TEMP_H + self.FEELS_H,
+            self.HEADER_H + self.ICON_H + self.COND_H + self.TEMP_H + self.FEELS_H + self.PRECIP_H,
+            self.BODY_H,
+        ):
+            self.create_line(0, y, total_width, y, fill=TABLE_LINE)
+
+        feels_top = self.HEADER_H + self.ICON_H + self.COND_H + self.TEMP_H
+        precip_top = feels_top + self.FEELS_H
+        wind_top = precip_top + self.PRECIP_H
+        for index, entry in enumerate(self.entries):
+            x = index * self.COL_W + self.COL_W // 2
+            self.create_text(x, self.HEADER_H // 2, text=entry.time_label, font=("Arial", 9, "bold"), fill="#FFFFFF")
+            self.create_image(x, self.HEADER_H + self.ICON_H // 2, image=self.app._icon_for(entry.icon_code, entry.phrase))
+            self.create_text(
+                x,
+                self.HEADER_H + self.ICON_H + self.COND_H // 2,
+                text=entry.phrase or "--",
+                width=self.COL_W - 8,
+                justify="center",
+                font=("Arial", 7, "bold"),
+                fill=INK,
+            )
+            self.create_text(
+                x,
+                self.HEADER_H + self.ICON_H + self.COND_H + self.TEMP_H // 2,
+                text=format_temp(entry.temperature_c, self.app.unit),
+                font=("Arial", 15, "bold"),
+                fill=INK,
+            )
+            self.create_text(x, feels_top + 8, text="Feels Like:", font=("Arial", 7, "bold"), fill="#1B4F9C")
+            self.create_text(x, feels_top + 20, text=format_temp(entry.feels_like_c, self.app.unit), font=FONT_SMALL, fill=INK)
+            self.create_text(x, precip_top + 8, text="Precip:", font=("Arial", 7, "bold"), fill="#1B4F9C")
+            precip = f"{entry.precip_chance}%" if entry.precip_chance is not None else "--"
+            self.create_text(x, precip_top + 20, text=precip, font=FONT_SMALL, fill=INK)
+            self.create_text(x, wind_top + 8, text="Wind:", font=("Arial", 7, "bold"), fill="#1B4F9C")
+            self.create_text(x, wind_top + 19, text=entry.wind_direction or "--", font=FONT_SMALL, fill=INK)
+            self.create_text(x, wind_top + 30, text=format_speed(entry.wind_speed_kmh, self.app.unit), font=FONT_SMALL, fill=INK)
+
+
+class DailyTable(tk.Canvas):
+    """Seven-day forecast grid used by the Extended Forecasts view."""
+
+    COL_W = 78
+    HEADER_H = 30
+    ICON_H = 46
+    COND_H = 32
+    TEMP_H = 38
+    PRECIP_H = 26
+
+    def __init__(self, parent: tk.Widget, app: WeatherChannelDesktop):
+        super().__init__(parent, height=self.HEADER_H + self.ICON_H + self.COND_H + self.TEMP_H + self.PRECIP_H, bg=BG_CONTENT, highlightthickness=0, bd=0)
+        self.app = app
+        self.entries: list[DailyEntry] = []
+        self.bind("<Configure>", lambda _event: self.redraw())
+
+    def set_entries(self, entries: list[DailyEntry]) -> None:
+        self.entries = entries
+        self.redraw()
+
+    def redraw(self) -> None:
+        self.delete("all")
+        width = max(self.winfo_width(), 1)
+        total_width = max(len(self.entries) * self.COL_W, width)
+        body_top = self.HEADER_H
+        body_height = self.ICON_H + self.COND_H + self.TEMP_H + self.PRECIP_H
+        self.configure(scrollregion=(0, 0, total_width, body_top + body_height))
+        _vgradient(self, total_width, body_top, body_top + body_height, "#FFFFFF", "#EDF5FD")
+        for y in range(self.HEADER_H):
+            colour = _blend("#7FAADF", "#3F74B5", y / max(1, self.HEADER_H - 1))
+            self.create_line(0, y, total_width, y, fill=colour)
+        if not self.entries:
+            self.create_text(width // 2, 80, text="No forecast data loaded yet.", font=FONT_UI, fill=INK_SOFT)
+            return
+        for column in range(len(self.entries) + 1):
+            x = column * self.COL_W
+            self.create_line(x, 0, x, body_top + body_height, fill=TABLE_LINE)
+        for y in (
+            body_top,
+            body_top + self.ICON_H,
+            body_top + self.ICON_H + self.COND_H,
+            body_top + self.ICON_H + self.COND_H + self.TEMP_H,
+            body_top + body_height,
+        ):
+            self.create_line(0, y, total_width, y, fill=TABLE_LINE)
+        for index, entry in enumerate(self.entries):
+            x = index * self.COL_W + self.COL_W // 2
+            self.create_text(x, self.HEADER_H // 2, text=entry.day_label, font=("Arial", 9, "bold"), fill="#FFFFFF")
+            self.create_image(x, body_top + self.ICON_H // 2, image=self.app._icon_for(entry.icon_code, entry.phrase))
+            self.create_text(
+                x,
+                body_top + self.ICON_H + self.COND_H // 2,
+                text=entry.phrase or "--",
+                width=self.COL_W - 8,
+                justify="center",
+                font=("Arial", 7, "bold"),
+                fill=INK,
+            )
+            highs = format_temp(entry.high_c, self.app.unit)
+            lows = format_temp(entry.low_c, self.app.unit)
+            temp_top = body_top + self.ICON_H + self.COND_H
+            self.create_text(x, temp_top + 11, text=highs, font=("Arial", 10, "bold"), fill=INK)
+            self.create_text(x, temp_top + 27, text=lows, font=("Arial", 8), fill=INK_SOFT)
+            precip = f"Precip: {entry.precip_chance}%" if entry.precip_chance is not None else "Precip: --"
+            self.create_text(
+                x,
+                body_top + self.ICON_H + self.COND_H + self.TEMP_H + self.PRECIP_H // 2,
+                text=precip,
+                font=FONT_SMALL,
+                fill="#1B4F9C",
+            )
+
+
+class XPScrollbar(tk.Canvas):
+    """Classic XP scrollbar for the forecast table."""
+
+    def __init__(self, parent: tk.Widget, table: tk.Canvas):
+        super().__init__(parent, height=16, bg="#F1F1F1", highlightthickness=1, highlightbackground="#A0A0A0", bd=0)
+        self.table = table
+        self.first = 0.0
+        self.last = 1.0
+        self._drag: tuple[int, float] | None = None
+        self.bind("<Configure>", lambda _event: self._draw())
+        self.bind("<ButtonPress-1>", self._on_press)
+        self.bind("<B1-Motion>", self._on_drag)
+
+    def set(self, first, last) -> None:
+        self.first, self.last = float(first), float(last)
+        self._draw()
+
+    def _draw(self) -> None:
+        self.delete("all")
+        width = max(self.winfo_width(), 40)
+        height = 16
+        for index, direction in enumerate((-1, 1)):
+            x0 = 0 if index == 0 else width - 16
+            tag = f"arrow{index}"
+            self.create_rectangle(x0, 0, x0 + 16, height, fill="#F5F5F5", outline="#A0A0A0", tags=tag)
+            self.create_line(x0 + 1, 1, x0 + 15, 1, fill="#FFFFFF", tags=tag)
+            centre = x0 + 8
+            if direction < 0:
+                points = (centre + 3, 4, centre - 3, 8, centre + 3, 12)
+            else:
+                points = (centre - 3, 4, centre + 3, 8, centre - 3, 12)
+            self.create_polygon(*points, fill="#333333", outline="", tags=tag)
+            self.tag_bind(tag, "<Button-1>", lambda _event, step=direction: self.table.xview_scroll(step, "units"))
+        self.create_rectangle(16, 0, width - 16, height, fill="#F1F1F1", outline="#A0A0A0")
+        track = max(width - 32, 1)
+        x0 = 16 + self.first * track
+        x1 = 16 + self.last * track
+        if x1 - x0 < 18:
+            x1 = x0 + 18
+        self.create_rectangle(x0, 1, x1, height - 1, fill="#CDE0F2", outline="#7A9CC0")
+        self.create_line(x0 + 1, 2, x1 - 1, 2, fill="#FFFFFF")
+
+    def _on_press(self, event) -> None:
+        width = max(self.winfo_width(), 40)
+        if event.x < 16:
+            self.table.xview_scroll(-1, "units")
+            return
+        if event.x > width - 16:
+            self.table.xview_scroll(1, "units")
+            return
+        track = max(width - 32, 1)
+        x0 = 16 + self.first * track
+        x1 = 16 + self.last * track
+        if x0 <= event.x <= x1:
+            self._drag = (event.x, self.first)
+        elif event.x < x0:
+            self.table.xview_scroll(-1, "pages")
+        else:
+            self.table.xview_scroll(1, "pages")
+
+    def _on_drag(self, event) -> None:
+        if self._drag is None:
+            return
+        width = max(self.winfo_width(), 40)
+        start_x, start_first = self._drag
+        track = max(width - 32, 1)
+        self.table.xview_moveto(start_first + (event.x - start_x) / track)
+
 
 
 class WeatherChannelDesktop:
@@ -105,8 +453,8 @@ class WeatherChannelDesktop:
     # ------------------------------------------------------------------ #
     def _build_window(self) -> None:
         self.root.title("The Weather Channel Desktop")
-        self.root.geometry("900x660")
-        self.root.minsize(820, 600)
+        self.root.geometry("800x600")
+        self.root.minsize(800, 600)
         self.root.configure(bg=BG_DESKTOP)
         try:
             self.root.tk.call("wm", "iconphoto", self.root._w, tk.PhotoImage(file=str(weather_icons.icon_path("mostly_sunny"))))
@@ -114,86 +462,137 @@ class WeatherChannelDesktop:
             pass
 
     def _build_top_bar(self) -> None:
-        bar = tk.Frame(self.root, bg=BG_CONTENT, bd=1, relief="groove")
-        bar.pack(fill="x", side="top", padx=3, pady=3)
+        header = tk.Canvas(self.root, height=94, bg=BG_HEADER, highlightthickness=0, bd=0)
+        header.pack(fill="x", side="top")
 
+        def paint(_event=None) -> None:
+            header.delete("bg")
+            width = max(header.winfo_width(), 800)
+            _vgradient(header, width, 0, 93, "#F8FBFF", "#DCEBF9", tag="bg")
+            header.create_line(0, 93, width, 93, fill=HEADER_LINE, tags="bg")
+            header.tag_lower("bg")
+
+        header.bind("<Configure>", paint)
+
+        logo = tk.Canvas(header, width=74, height=58, bg="#0A4C9C", highlightthickness=1, highlightbackground="#06356C")
+        logo.place(x=22, y=16)
+        logo.create_oval(7, 7, 27, 27, fill="#FFFFFF", outline="")
+        logo.create_oval(11, 11, 23, 23, fill="#F6A623", outline="")
+        logo.create_text(8, 33, text="The Weather", anchor="nw", font=("Arial", 6, "bold"), fill="#FFFFFF")
+        logo.create_text(8, 42, text="Channel Desktop", anchor="nw", font=("Arial", 6, "bold"), fill="#FFFFFF")
+        logo.create_text(68, 4, text="®", anchor="ne", font=("Arial", 5), fill="#FFFFFF")
+
+        location_row = tk.Frame(header, bg=BG_HEADER)
+        location_row.place(x=196, y=12)
         self.lbl_location = tk.Label(
-            bar,
-            text=self.location.label if self.location else "Select a location...",
+            location_row,
+            text=self._location_heading(self.location) if self.location else "Select a location...",
             font=FONT_LOCATION,
-            bg=BG_CONTENT,
-            fg=NAVY,
+            bg=BG_HEADER,
+            fg=INK,
         )
-        self.lbl_location.pack(side="left", padx=12, pady=8)
-
+        self.lbl_location.pack(side="left")
         self.btn_change = tk.Button(
-            bar,
-            text="[Change Location]",
-            font=("MS Sans Serif", 9, "underline"),
-            bg=BG_CONTENT,
+            location_row,
+            text="| Edit Location",
+            font=("Arial", 9, "underline"),
+            bg=BG_HEADER,
+            fg=BLUE_LINK,
             bd=0,
-            fg="#0000CC",
-            activebackground=BG_CONTENT,
+            relief="flat",
+            highlightthickness=0,
+            activebackground=BG_HEADER,
+            activeforeground=BLUE_LINK,
             cursor="hand2",
             command=self.open_location_manager,
         )
-        self.btn_change.pack(side="left", padx=4)
+        self.btn_change.pack(side="left", padx=(4, 0), pady=(4, 0))
 
-        self.lbl_unit = tk.Label(bar, text=self._unit_label(), font=FONT_UI_BOLD, bg=BG_CONTENT, fg=INK_SOFT)
-        self.lbl_unit.pack(side="right", padx=12)
+        self.btn_save = tk.Button(
+            header,
+            text="Click to save a location here  |  Edit Location",
+            font=("Arial", 8, "underline"),
+            bg=BG_HEADER,
+            fg=BLUE_LINK,
+            bd=0,
+            relief="flat",
+            highlightthickness=0,
+            activebackground=BG_HEADER,
+            activeforeground=BLUE_LINK,
+            cursor="hand2",
+            command=self.open_location_manager,
+        )
+        self.btn_save.place(x=196, y=46)
 
-        tk.Label(bar, text="Updated:", font=FONT_UI, bg=BG_CONTENT, fg=INK_SOFT).pack(side="right")
-        self.lbl_updated = tk.Label(bar, text="--", font=FONT_UI, bg=BG_CONTENT, fg=INK_SOFT)
-        self.lbl_updated.pack(side="right", padx=(2, 12))
+        self.lbl_clock = tk.Label(header, text="", font=("Arial", 9, "bold"), bg=BG_HEADER, fg=INK)
+        self.lbl_clock.place(relx=1.0, x=-82, y=12, anchor="ne")
+
+        self.lbl_updated = tk.Label(header, text="Updated: --", font=FONT_SMALL, bg=BG_HEADER, fg=INK_SOFT)
+        self.lbl_updated.place(relx=1.0, x=-112, y=44, anchor="ne")
+        self.lbl_unit = tk.Label(header, text=self._unit_label(), font=FONT_SMALL_BOLD, bg=BG_HEADER, fg=NAVY)
+        self.lbl_unit.place(relx=1.0, x=-82, y=44, anchor="ne")
+
+        controls = tk.Canvas(header, width=66, height=18, bg=BG_HEADER, highlightthickness=0)
+        controls.place(relx=1.0, x=-8, y=10, anchor="ne")
+        for index, (symbol, action) in enumerate((("–", self._minimize), ("□", self._toggle_max), ("×", self.root.destroy))):
+            tag = f"control{index}"
+            x = index * 22
+            controls.create_rectangle(x, 0, x + 20, 17, fill="#3F74B5", outline="#1E4A7A", tags=tag)
+            controls.create_text(x + 10, 8, text=symbol, fill="#FFFFFF", font=("Arial", 8, "bold"), tags=tag)
+            controls.tag_bind(tag, "<Button-1>", lambda _event, callback=action: callback())
+
+        self._tick_clock()
+        self.root.after(100, paint)
+
+    def _tick_clock(self) -> None:
+        now = datetime.now()
+        hour = now.strftime("%I").lstrip("0") or "12"
+        self.lbl_clock.configure(text=f"{now.strftime('%B')} {now.day}, {now.year}, {hour}:{now.strftime('%M %p')}")
+        self.root.after(30_000, self._tick_clock)
+
+    def _minimize(self) -> None:
+        self.root.iconify()
+
+    def _toggle_max(self) -> None:
+        try:
+            self.root.state("zoomed" if self.root.state() != "zoomed" else "normal")
+        except tk.TclError:  # pragma: no cover - no window manager
+            self.root.geometry(f"{self.root.winfo_screenwidth()}x{self.root.winfo_screenheight()}+0+0")
 
     def _build_body(self) -> None:
         container = tk.Frame(self.root, bg=BG_DESKTOP)
-        container.pack(fill="both", expand=True, padx=3, pady=(0, 2))
+        container.pack(fill="both", expand=True, padx=6, pady=(4, 0))
 
-        self.sidebar = tk.Frame(container, bg=BG_PANEL, width=178, bd=2, relief="sunken")
-        self.sidebar.pack(side="left", fill="y", padx=(0, 4))
+        self.sidebar = tk.Frame(container, bg=BG_SIDEBAR, width=176, highlightthickness=1, highlightbackground=BORDER)
+        self.sidebar.pack(side="left", fill="y", padx=(0, 6))
         self.sidebar.pack_propagate(False)
         self._build_sidebar()
 
-        self.content_area = tk.Frame(container, bg=BG_CONTENT, bd=2, relief="sunken")
+        self.content_area = tk.Frame(container, bg=BG_CONTENT, highlightthickness=1, highlightbackground=BORDER)
         self.content_area.pack(side="right", fill="both", expand=True)
 
     def _build_sidebar(self) -> None:
-        header = tk.Frame(self.sidebar, bg=NAVY)
-        header.pack(fill="x")
-        tk.Label(header, text="SECTIONS", font=("MS Sans Serif", 8, "bold"), bg=NAVY, fg="#FFFFFF").pack(pady=3)
-
-        self._nav_buttons: dict[str, tk.Button] = {}
-        for label, key in SIDEBAR_ITEMS:
-            btn = tk.Button(
-                self.sidebar,
-                text=f"  {label}",
-                font=FONT_UI_BOLD,
-                anchor="w",
-                bg=BG_BUTTON,
-                fg=NAVY,
-                activebackground=NAVY,
-                activeforeground="#FFFFFF",
-                bd=1,
-                relief="raised",
-                height=2,
-                cursor="hand2",
-                command=lambda k=key: self.show_view(k),
-            )
-            btn.pack(fill="x", pady=2, padx=3)
-            self._nav_buttons[key] = btn
-
-        tk.Frame(self.sidebar, bg=BG_PANEL).pack(fill="both", expand=True)
-        tk.Label(self.sidebar, text="Structure check:", font=("MS Sans Serif", 7), bg=BG_PANEL, fg=INK_SOFT, anchor="w").pack(fill="x", padx=6)
-        self.lbl_watchdog = tk.Label(self.sidebar, text="--", font=("MS Sans Serif", 7, "bold"), bg=BG_PANEL, fg=INK_SOFT, anchor="w")
-        self.lbl_watchdog.pack(fill="x", padx=6, pady=(0, 6))
+        self._nav_buttons: dict[str, NavButton] = {}
+        for label, key in MAIN_ITEMS:
+            button = NavButton(self.sidebar, label, lambda k=key: self.show_view(k), width=162, height=22)
+            button.pack(fill="x", padx=5, pady=1)
+            self._nav_buttons[key] = button
+        tk.Frame(self.sidebar, bg="#B7CDE4", height=1).pack(fill="x", padx=10, pady=(8, 4))
+        for label, key in UTILITY_ITEMS:
+            button = NavButton(self.sidebar, label, lambda k=key: self.show_view(k), width=162, height=18, flat=True)
+            button.pack(fill="x", padx=10)
+            self._nav_buttons[key] = button
+        tk.Frame(self.sidebar, bg=BG_SIDEBAR).pack(fill="both", expand=True)
 
     def _build_status_bar(self) -> None:
-        bar = tk.Frame(self.root, bg=BG_PANEL, bd=1, relief="sunken")
+        bar = tk.Frame(self.root, bg=BG_HEADER, height=18, highlightthickness=1, highlightbackground=HEADER_LINE)
         bar.pack(fill="x", side="bottom")
-        self.lbl_status = tk.Label(bar, text="Ready", font=("MS Sans Serif", 8), bg=BG_PANEL, fg=INK, anchor="w")
-        self.lbl_status.pack(side="left", padx=6, pady=2)
-        tk.Label(bar, text="weather.com", font=("MS Sans Serif", 8), bg=BG_PANEL, fg=INK_SOFT).pack(side="right", padx=6)
+        bar.pack_propagate(False)
+        self.lbl_status = tk.Label(bar, text="Ready", font=FONT_SMALL, bg=BG_HEADER, fg=INK, anchor="w")
+        self.lbl_status.pack(side="left", padx=8)
+        self.lbl_watchdog = tk.Label(bar, text="--", font=FONT_SMALL_BOLD, bg=BG_HEADER, fg=INK_SOFT)
+        self.lbl_watchdog.pack(side="right", padx=8)
+        tk.Label(bar, text="weather.com", font=FONT_SMALL, bg=BG_HEADER, fg=INK_SOFT).pack(side="right", padx=8)
 
     # ------------------------------------------------------------------ #
     # Icons
@@ -216,7 +615,19 @@ class WeatherChannelDesktop:
     # Settings persistence
     # ------------------------------------------------------------------ #
     def _load_settings(self) -> dict:
-        defaults = {"unit": UNIT_CELSIUS, "location": None}
+        defaults = {
+            "unit": UNIT_CELSIUS,
+            "location": {
+                "display_name": "New York, NY",
+                "place_id": "USNY0996",
+                "city": "New York",
+                "admin_district": "NY",
+                "country": "United States",
+                "country_code": "US",
+                "latitude": 40.7128,
+                "longitude": -74.006,
+            },
+        }
         try:
             data = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -283,26 +694,59 @@ class WeatherChannelDesktop:
         for widget in self.content_area.winfo_children():
             widget.destroy()
 
-    def _view_header(self, title: str) -> tk.Frame:
-        header = tk.Frame(self.content_area, bg=NAVY)
-        header.pack(fill="x")
-        tk.Label(header, text=title, font=FONT_TITLE, bg=NAVY, fg="#FFFFFF").pack(side="left", padx=10, pady=5)
-        return header
+    def _view_header(self, title: str) -> tk.Canvas:
+        frame = tk.Frame(self.content_area, bg=BG_CONTENT)
+        frame.pack(fill="x", padx=8, pady=(8, 0))
+        canvas = tk.Canvas(frame, height=24, bg=BG_CONTENT, highlightthickness=1, highlightbackground="#2F5F9E", bd=0)
+        canvas.pack(fill="x")
+
+        def paint(_event=None) -> None:
+            canvas.delete("bg")
+            width = max(canvas.winfo_width(), 200)
+            for y in range(24):
+                colour = _blend("#6F9FD8", "#2F5F9E", y / 23)
+                canvas.create_line(0, y, width, y, fill=colour, tags="bg")
+            canvas.create_line(0, 0, width, 0, fill="#9CC0E8", tags="bg")
+            canvas.tag_lower("bg")
+
+        canvas.bind("<Configure>", paint)
+        canvas.create_text(10, 12, text=title, anchor="w", font=FONT_TITLE, fill="#FFFFFF")
+        paint()
+        return canvas
+
+    def _build_links_row(self, parent: tk.Widget) -> tk.Frame:
+        row = tk.Frame(parent, bg=BG_CONTENT)
+        links = (
+            ("10-Day Forecast", lambda: self.show_view("daily")),
+            ("Live Traffic Forecast", lambda: self.show_view("traffic")),
+            ("Back to Home", lambda: self.show_view("weather")),
+            ("Print", lambda: self._set_status("Print is not available in this preview")),
+        )
+        for index, (text, command) in enumerate(links):
+            if index:
+                tk.Label(row, text="|", font=FONT_SMALL, bg=BG_CONTENT, fg="#888888").pack(side="left", padx=6)
+            label = tk.Label(row, text=text, font=FONT_LINK, bg=BG_CONTENT, fg=BLUE_LINK, cursor="hand2")
+            label.pack(side="left")
+            label.bind("<Button-1>", lambda _event, callback=command: callback())
+        return row
 
     def show_view(self, key: str) -> None:
         if key == "update":
             self.update_weather()
             return
         self.active_view = key
-        for nav_key, btn in self._nav_buttons.items():
-            btn.configure(relief="sunken" if nav_key == key else "raised", bg=BG_PANEL if nav_key == key else BG_BUTTON)
-        {
-            "weather": self.render_current,
-            "hourly": self.render_hourly,
+        selected = "weather" if key == "hourly" else key
+        for nav_key, button in self._nav_buttons.items():
+            button.set_selected(nav_key == selected)
+        renderers = {
+            "weather": self.render_home,
+            "hourly": self.render_home,
             "daily": self.render_daily,
             "maps": self.render_maps,
             "settings": self.render_settings,
-        }.get(key, self.render_current)()
+            "current": self.render_current,
+        }
+        renderers.get(key, lambda: self.render_placeholder(key))()
 
     def update_weather(self) -> None:
         """Refresh the forecast and re-sync the selectors with the live site."""
@@ -311,118 +755,38 @@ class WeatherChannelDesktop:
         self.refresh_weather()
         self.check_structure_async(notify=False)
 
-    def render_current(self) -> None:
+    def render_home(self) -> None:
         self._clear_content()
-        self._view_header("CURRENT CONDITIONS")
-
-        panel = tk.Frame(self.content_area, bg=BG_CONTENT)
-        panel.pack(fill="both", expand=True, padx=18, pady=16)
-
-        icon_cell = tk.Frame(panel, bg=BG_CONTENT)
-        icon_cell.grid(row=0, column=0, rowspan=2, sticky="n", padx=(0, 18))
-        self.lbl_weather_icon = tk.Label(icon_cell, image=self.icons["unknown"], bg=BG_CONTENT)
-        self.lbl_weather_icon.pack()
-        self.lbl_condition = tk.Label(icon_cell, text="--", font=FONT_UI_BOLD, bg=BG_CONTENT, fg=INK_SOFT, wraplength=150, justify="center")
-        self.lbl_condition.pack(pady=(6, 0))
-
-        self.lbl_temp = tk.Label(panel, text="--", font=FONT_TEMP, bg=BG_CONTENT, fg=INK)
-        self.lbl_temp.grid(row=0, column=1, sticky="sw")
-
-        self.lbl_feels = tk.Label(panel, text="", font=FONT_UI, bg=BG_CONTENT, fg=INK_SOFT)
-        self.lbl_feels.grid(row=1, column=1, sticky="nw", pady=(0, 12))
-
-        self._render_details(panel, row=2)
-
-        self._apply_current()
-
-    def _render_details(self, parent: tk.Widget, row: int) -> None:
-        frame = tk.LabelFrame(parent, text=" Details ", font=("MS Sans Serif", 8, "bold"), bg=BG_CONTENT, fg=NAVY, bd=2, relief="groove")
-        frame.grid(row=row, column=0, columnspan=2, sticky="ew", pady=(10, 0), ipady=4)
-        frame.columnconfigure(1, weight=1)
-        self._detail_labels: dict[str, tk.Label] = {}
-        rows = [
-            ("humidity", "Humidity:"),
-            ("wind", "Wind:"),
-            ("uv", "UV Index:"),
-            ("pressure", "Barometer:"),
-            ("visibility", "Visibility:"),
-            ("dew", "Dew Point:"),
-            ("observed", "Observed:"),
-        ]
-        for index, (key, label) in enumerate(rows):
-            tk.Label(frame, text=label, font=FONT_UI_BOLD, bg=BG_CONTENT, fg=INK_LABEL, width=12, anchor="w").grid(row=index, column=0, sticky="w", padx=(10, 4), pady=1)
-            value = tk.Label(frame, text="--", font=FONT_UI, bg=BG_CONTENT, fg=INK, anchor="w")
-            value.grid(row=index, column=1, sticky="w", padx=(0, 10), pady=1)
-            self._detail_labels[key] = value
-
-    def _apply_current(self) -> None:
-        current = self.current
-        if current is None:
-            return
-        self.lbl_weather_icon.configure(image=self._icon_for(current.icon_code, current.phrase))
-        self.lbl_temp.configure(text=format_temp(current.temperature_c, self.unit))
-        self.lbl_condition.configure(text=current.phrase or "--")
-        feels = format_temp(current.feels_like_c, self.unit)
-        self.lbl_feels.configure(text=f"Feels like {feels}" if current.feels_like_c is not None else "")
-
-        values = {
-            "humidity": f"{current.humidity}%" if current.humidity is not None else "--",
-            "wind": f"{current.wind_direction} at {format_speed(current.wind_speed_kmh, self.unit)}".strip(),
-            "uv": f"{current.uv_index} ({current.uv_description})" if current.uv_index is not None else "--",
-            "pressure": f"{current.pressure_mb:.1f} mb" if current.pressure_mb is not None else "--",
-            "visibility": f"{current.visibility_km:.1f} km" if current.visibility_km is not None else "--",
-            "dew": format_temp(current.dew_point_c, self.unit),
-            "observed": current.observed_at or "--",
-        }
-        for key, label in self._detail_labels.items():
-            label.configure(text=values.get(key, "--"))
-
-    def render_hourly(self) -> None:
-        self._clear_content()
-        self._view_header("12-HOUR FORECAST")
-        table = tk.Frame(self.content_area, bg=BG_DESKTOP, bd=2, relief="sunken")
-        table.pack(fill="both", expand=True, padx=10, pady=10)
-
-        if not self.hourly:
-            tk.Label(table, text="No hourly data loaded yet.", font=FONT_UI, bg=BG_CONTENT, fg=INK_SOFT).pack(padx=12, pady=12)
-            return
-
-        self._table_headers(table, ["Hour", "Sky", "Temp", "Precip"])
-        for index, entry in enumerate(self.hourly):
-            bg = BG_CONTENT if index % 2 == 0 else BG_ROW_ALT
-            row = index + 1
-            self._cell(table, entry.time_label, row, 0, bg)
-            icon_cell = tk.Label(table, image=self._icon_for(entry.icon_code, entry.phrase), bg=bg, bd=1, relief="solid")
-            icon_cell.grid(row=row, column=1, sticky="ew")
-            self._cell(table, format_temp(entry.temperature_c, self.unit), row, 2, bg)
-            self._cell(table, f"{entry.precip_chance}%" if entry.precip_chance is not None else "--", row, 3, bg)
+        self._view_header("12-Hour Forecast")
+        table_frame = tk.Frame(self.content_area, bg=BG_CONTENT)
+        table_frame.pack(fill="x", padx=8, pady=(4, 0))
+        self.forecast_table = ForecastTable(table_frame, self)
+        self.forecast_table.pack(fill="x")
+        self.forecast_scrollbar = XPScrollbar(table_frame, self.forecast_table)
+        self.forecast_scrollbar.pack(fill="x", pady=(2, 0))
+        self.forecast_table.configure(xscrollcommand=self.forecast_scrollbar.set)
+        self.forecast_table.set_entries(self.hourly)
+        links = self._build_links_row(self.content_area)
+        links.pack(anchor="center", pady=(8, 4))
+        tk.Frame(self.content_area, bg=BG_CONTENT).pack(fill="both", expand=True)
 
     def render_daily(self) -> None:
         self._clear_content()
-        self._view_header("EXTENDED FORECASTS")
-        table = tk.Frame(self.content_area, bg=BG_DESKTOP, bd=2, relief="sunken")
-        table.pack(fill="both", expand=True, padx=10, pady=10)
-
-        if not self.daily:
-            tk.Label(table, text="No forecast data loaded yet.", font=FONT_UI, bg=BG_CONTENT, fg=INK_SOFT).pack(padx=12, pady=12)
-            return
-
-        self._table_headers(table, ["Day", "Sky", "High / Low", "Precip."])
-        for index, entry in enumerate(self.daily):
-            bg = BG_CONTENT if index % 2 == 0 else BG_ROW_ALT
-            row = index + 1
-            self._cell(table, entry.day_label, row, 0, bg)
-            icon_cell = tk.Label(table, image=self._icon_for(entry.icon_code, entry.phrase), bg=bg, bd=1, relief="solid")
-            icon_cell.grid(row=row, column=1, sticky="ew")
-            highs = f"{format_temp(entry.high_c, self.unit)} / {format_temp(entry.low_c, self.unit)}"
-            self._cell(table, highs, row, 2, bg)
-            self._cell(table, f"{entry.precip_chance}%" if entry.precip_chance is not None else "--", row, 3, bg)
+        self._view_header("Extended Forecasts")
+        table_frame = tk.Frame(self.content_area, bg=BG_CONTENT)
+        table_frame.pack(fill="x", padx=8, pady=(4, 0))
+        self.daily_table = DailyTable(table_frame, self)
+        self.daily_table.pack(fill="x")
+        self.daily_table.set_entries(self.daily)
+        links = self._build_links_row(self.content_area)
+        links.pack(anchor="center", pady=(8, 4))
+        tk.Frame(self.content_area, bg=BG_CONTENT).pack(fill="both", expand=True)
 
     def render_maps(self) -> None:
         self._clear_content()
-        self._view_header("WEATHER MAPS")
+        self._view_header("Weather Maps")
         body = tk.Frame(self.content_area, bg=BG_CONTENT)
-        body.pack(fill="both", expand=True, padx=16, pady=16)
+        body.pack(fill="both", expand=True, padx=18, pady=16)
         tk.Label(body, text="Regional radar", font=FONT_SECTION, bg=BG_CONTENT, fg=NAVY).pack(anchor="w")
         tk.Label(
             body,
@@ -436,22 +800,41 @@ class WeatherChannelDesktop:
             fg=INK_SOFT,
             justify="left",
         ).pack(anchor="w", pady=(8, 0))
-        tk.Button(body, text="Copy radar URL", font=FONT_UI, bg=BG_BUTTON, command=self._copy_radar_url).pack(anchor="w", pady=10)
+        tk.Button(
+            body,
+            text="Copy radar URL",
+            font=FONT_SMALL,
+            bg="#E8F2FC",
+            activebackground="#D6E6F7",
+            relief="raised",
+            bd=1,
+            command=self._copy_radar_url,
+        ).pack(anchor="w", pady=12)
 
-    def _radar_url(self) -> str:
-        base = "https://weather.com/weather/maps/radar"
-        return f"{base}/l/{self.location.place_id}" if self.location else base
-
-    def _copy_radar_url(self) -> None:
-        self.root.clipboard_clear()
-        self.root.clipboard_append(self._radar_url())
-        self._set_status("Radar URL copied to clipboard")
+    def render_placeholder(self, key: str) -> None:
+        label = next((name for name, item_key in SIDEBAR_ITEMS if item_key == key), key.replace("_", " ").title())
+        self._clear_content()
+        self._view_header(label)
+        body = tk.Frame(self.content_area, bg=BG_CONTENT)
+        body.pack(fill="both", expand=True, padx=24, pady=30)
+        tk.Label(body, text=label, font=("Arial", 18, "bold"), bg=BG_CONTENT, fg=NAVY).pack(anchor="w")
+        tk.Label(
+            body,
+            text=(
+                "This section is not available in the desktop client.\n"
+                "Use weather.com for the full interactive experience."
+            ),
+            font=FONT_UI,
+            bg=BG_CONTENT,
+            fg=INK_SOFT,
+            justify="left",
+        ).pack(anchor="w", pady=(10, 0))
 
     def render_settings(self) -> None:
         self._clear_content()
-        self._view_header("SETTINGS")
+        self._view_header("Settings")
         body = tk.Frame(self.content_area, bg=BG_CONTENT)
-        body.pack(fill="both", expand=True, padx=16, pady=16)
+        body.pack(fill="both", expand=True, padx=18, pady=16)
 
         tk.Label(body, text="Temperature units", font=FONT_SECTION, bg=BG_CONTENT, fg=NAVY).pack(anchor="w")
         self.unit_var = tk.StringVar(value=self.unit)
@@ -468,19 +851,99 @@ class WeatherChannelDesktop:
             ).pack(anchor="w", padx=12, pady=2)
 
         tk.Label(body, text="Data & maintenance", font=FONT_SECTION, bg=BG_CONTENT, fg=NAVY).pack(anchor="w", pady=(18, 0))
-        tk.Button(body, text="Refresh weather now", font=FONT_UI, bg=BG_BUTTON, command=self.refresh_weather).pack(anchor="w", padx=12, pady=(6, 2))
-        tk.Button(body, text="Re-sync page structure (auto-repair)", font=FONT_UI, bg=BG_BUTTON, command=lambda: self.check_structure_async(notify=True)).pack(anchor="w", padx=12, pady=2)
-        tk.Button(body, text="Open log folder", font=FONT_UI, bg=BG_BUTTON, command=self._open_log_folder).pack(anchor="w", padx=12, pady=2)
+        for text, command in (
+            ("Refresh weather now", self.refresh_weather),
+            ("Re-sync page structure (auto-repair)", lambda: self.check_structure_async(notify=True)),
+            ("Open log folder", self._open_log_folder),
+        ):
+            tk.Button(
+                body,
+                text=text,
+                font=FONT_SMALL,
+                bg="#E8F2FC",
+                activebackground="#D6E6F7",
+                relief="raised",
+                bd=1,
+                command=command,
+            ).pack(anchor="w", padx=12, pady=2)
 
         tk.Label(
             body,
             text=f"Selector registry: {self.client.config_path}",
-            font=("MS Sans Serif", 8),
+            font=FONT_SMALL,
             bg=BG_CONTENT,
             fg=INK_SOFT,
         ).pack(anchor="w", pady=(14, 0))
         self.lbl_settings_watchdog = tk.Label(body, text=self.lbl_watchdog.cget("text"), font=FONT_UI, bg=BG_CONTENT, fg=INK, justify="left")
         self.lbl_settings_watchdog.pack(anchor="w", pady=(6, 0))
+
+    def render_current(self) -> None:
+        self._clear_content()
+        self._view_header("Current Conditions")
+        panel = tk.Frame(self.content_area, bg=BG_CONTENT)
+        panel.pack(fill="both", expand=True, padx=18, pady=16)
+        icon_cell = tk.Frame(panel, bg=BG_CONTENT)
+        icon_cell.grid(row=0, column=0, rowspan=2, sticky="n", padx=(0, 18))
+        self.lbl_weather_icon = tk.Label(icon_cell, image=self.icons["unknown"], bg=BG_CONTENT)
+        self.lbl_weather_icon.pack()
+        self.lbl_condition = tk.Label(icon_cell, text="--", font=FONT_UI_BOLD, bg=BG_CONTENT, fg=INK_SOFT, wraplength=150, justify="center")
+        self.lbl_condition.pack(pady=(6, 0))
+        self.lbl_temp = tk.Label(panel, text="--", font=FONT_TEMP, bg=BG_CONTENT, fg=INK)
+        self.lbl_temp.grid(row=0, column=1, sticky="sw")
+        self.lbl_feels = tk.Label(panel, text="", font=FONT_UI, bg=BG_CONTENT, fg=INK_SOFT)
+        self.lbl_feels.grid(row=1, column=1, sticky="nw", pady=(0, 12))
+        self._render_details(panel, row=2)
+        self._apply_current()
+
+    def _render_details(self, parent: tk.Widget, row: int) -> None:
+        frame = tk.LabelFrame(parent, text=" Details ", font=FONT_SMALL_BOLD, bg=BG_CONTENT, fg=NAVY, bd=2, relief="groove")
+        frame.grid(row=row, column=0, columnspan=2, sticky="ew", pady=(10, 0), ipady=4)
+        frame.columnconfigure(1, weight=1)
+        self._detail_labels: dict[str, tk.Label] = {}
+        rows = (
+            ("humidity", "Humidity:"),
+            ("wind", "Wind:"),
+            ("uv", "UV Index:"),
+            ("pressure", "Barometer:"),
+            ("visibility", "Visibility:"),
+            ("dew", "Dew Point:"),
+            ("observed", "Observed:"),
+        )
+        for index, (key, label) in enumerate(rows):
+            tk.Label(frame, text=label, font=FONT_UI_BOLD, bg=BG_CONTENT, fg=INK_SOFT, width=12, anchor="w").grid(row=index, column=0, sticky="w", padx=(10, 4), pady=1)
+            value = tk.Label(frame, text="--", font=FONT_UI, bg=BG_CONTENT, fg=INK, anchor="w")
+            value.grid(row=index, column=1, sticky="w", padx=(0, 10), pady=1)
+            self._detail_labels[key] = value
+
+    def _apply_current(self) -> None:
+        current = self.current
+        if current is None:
+            return
+        self.lbl_weather_icon.configure(image=self._icon_for(current.icon_code, current.phrase))
+        self.lbl_temp.configure(text=format_temp(current.temperature_c, self.unit))
+        self.lbl_condition.configure(text=current.phrase or "--")
+        feels = format_temp(current.feels_like_c, self.unit)
+        self.lbl_feels.configure(text=f"Feels like {feels}" if current.feels_like_c is not None else "")
+        values = {
+            "humidity": f"{current.humidity}%" if current.humidity is not None else "--",
+            "wind": f"{current.wind_direction} at {format_speed(current.wind_speed_kmh, self.unit)}".strip(),
+            "uv": f"{current.uv_index} ({current.uv_description})" if current.uv_index is not None else "--",
+            "pressure": f"{current.pressure_mb:.1f} mb" if current.pressure_mb is not None else "--",
+            "visibility": f"{current.visibility_km:.1f} km" if current.visibility_km is not None else "--",
+            "dew": format_temp(current.dew_point_c, self.unit),
+            "observed": current.observed_at or "--",
+        }
+        for key, label in self._detail_labels.items():
+            label.configure(text=values.get(key, "--"))
+
+    def _radar_url(self) -> str:
+        base = "https://weather.com/weather/maps/radar"
+        return f"{base}/l/{self.location.place_id}" if self.location else base
+
+    def _copy_radar_url(self) -> None:
+        self.root.clipboard_clear()
+        self.root.clipboard_append(self._radar_url())
+        self._set_status("Radar URL copied to clipboard")
 
     def _open_log_folder(self) -> None:
         self._set_status(f"Logs: {self.client.report_writer.log_dir}")
@@ -496,31 +959,20 @@ class WeatherChannelDesktop:
         return "°F" if self.unit == UNIT_FAHRENHEIT else "°C"
 
     # ------------------------------------------------------------------ #
-    # Table helpers
-    # ------------------------------------------------------------------ #
-    def _table_headers(self, parent: tk.Widget, columns: list[str]) -> None:
-        for index, name in enumerate(columns):
-            tk.Label(parent, text=name, font=FONT_UI_BOLD, bg=BG_BUTTON, fg=NAVY, bd=1, relief="raised", width=16).grid(row=0, column=index, sticky="ew")
-        parent.columnconfigure(1, weight=1)
-
-    def _cell(self, parent: tk.Widget, text: str, row: int, column: int, bg: str) -> None:
-        tk.Label(parent, text=text, font=FONT_UI, bg=bg, fg=INK, bd=1, relief="solid", height=2, width=16).grid(row=row, column=column, sticky="ew")
-
-    # ------------------------------------------------------------------ #
     # Location Manager (modal)
     # ------------------------------------------------------------------ #
     def open_location_manager(self) -> None:
         window = tk.Toplevel(self.root)
         window.title("Location Manager")
         window.geometry("400x360")
-        window.configure(bg=BG_PANEL)
+        window.configure(bg=BG_SIDEBAR)
         window.resizable(False, False)
         window.transient(self.root)
         window.grab_set()
 
-        tk.Label(window, text="Enter City Name or Zip Code:", font=FONT_UI_BOLD, bg=BG_PANEL, fg=NAVY).pack(pady=(14, 2), anchor="w", padx=18)
+        tk.Label(window, text="Enter City Name or Zip Code:", font=FONT_UI_BOLD, bg=BG_SIDEBAR, fg=NAVY).pack(pady=(14, 2), anchor="w", padx=18)
 
-        input_row = tk.Frame(window, bg=BG_PANEL)
+        input_row = tk.Frame(window, bg=BG_SIDEBAR)
         input_row.pack(fill="x", padx=18, pady=4)
         entry = tk.Entry(input_row, font=("Arial", 10), bd=2, relief="sunken")
         entry.pack(side="left", fill="x", expand=True, padx=(0, 5))
@@ -529,7 +981,7 @@ class WeatherChannelDesktop:
         results = tk.Listbox(window, font=FONT_UI, bd=2, relief="sunken", activestyle="none")
         results.pack(fill="both", expand=True, padx=18, pady=6)
 
-        status = tk.Label(window, text="Type at least 3 characters.", font=("MS Sans Serif", 8), bg=BG_PANEL, fg=INK_SOFT)
+        status = tk.Label(window, text="Type at least 3 characters.", font=(FONT_SMALL), bg=BG_PANEL, fg=INK_SOFT)
         status.pack(anchor="w", padx=18)
 
         matches: list[Location] = []
@@ -566,12 +1018,16 @@ class WeatherChannelDesktop:
         entry.bind("<Return>", lambda _event: search())
         results.bind("<Double-Button-1>", select)
 
-        tk.Button(input_row, text="Search", font=("MS Sans Serif", 8, "bold"), bg=BG_BUTTON, command=search).pack(side="right")
+        tk.Button(input_row, text="Search", font=(FONT_SMALL_BOLD), bg=BG_BUTTON, command=search).pack(side="right")
         tk.Button(window, text="Select Location", font=FONT_UI_BOLD, bg=BG_BUTTON, fg=NAVY, command=select).pack(pady=10)
+
+    @staticmethod
+    def _location_heading(location: Location) -> str:
+        return location.display_name or location.label
 
     def set_location(self, location: Location) -> None:
         self.location = location
-        self.lbl_location.configure(text=location.label)
+        self.lbl_location.configure(text=self._location_heading(location))
         self.current = None
         self.hourly = []
         self.daily = []
@@ -600,7 +1056,8 @@ class WeatherChannelDesktop:
                 self._set_status(f"Weather request failed: {error}")
                 return
             self.current, self.hourly, self.daily = result
-            self.lbl_updated.configure(text=self.current.observed_at or "--")
+            observed = self.current.observed_at or datetime.now().strftime("%I:%M %p").lstrip("0")
+            self.lbl_updated.configure(text=f"Updated: {observed}")
             self._set_status(f"Updated for {location.label}")
             self.show_view(self.active_view)
 

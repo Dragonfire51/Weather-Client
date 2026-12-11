@@ -51,6 +51,9 @@ def test_hourly_forecast_uses_local_hour_labels(client):
     hourly = client.get_hourly(location, hours=3)
     assert [entry.time_label for entry in hourly] == ["3 PM", "4 PM", "5 PM"]
     assert [entry.temperature_c for entry in hourly] == [25, 26, 24]
+    assert [entry.feels_like_c for entry in hourly] == [26, 27, 25]
+    assert [entry.wind_direction for entry in hourly] == ["SW", "SSW", "S"]
+    assert [entry.wind_speed_kmh for entry in hourly] == [11, 13, 9]
 
 
 def test_hourly_forecast_respects_hour_limit(client):
