@@ -146,6 +146,27 @@ def test_hourly_tabs_switch(gui):
         assert gui.hourly_panel.tab == tab
 
 
+def test_hourly_tab_clicks_work_in_both_directions(gui):
+    gui.root.deiconify()
+    gui.show_view("healthy")
+    gui.root.update()
+    panel = gui.hourly_panel
+
+    def click(name: str) -> None:
+        for item in panel.header.find_all():
+            if panel.header.type(item) != "text" or panel.header.itemcget(item, "text") != name:
+                continue
+            x, y = panel.header.coords(item)
+            panel.header.event_generate("<Button-1>", x=int(x), y=int(y))
+            gui.root.update()
+            return
+        raise AssertionError(f"tab not found: {name}")
+
+    for name in ("2 Day", "Weekend", "36 Hour", "2 Day", "36 Hour", "Weekend", "36 Hour"):
+        click(name)
+        assert panel.tab == name
+
+
 def test_hourly_36_hour_pages_with_arrows(gui):
     gui.hourly = gui.client.get_hourly(gui.location, 3) * 12
     gui.show_view("healthy")

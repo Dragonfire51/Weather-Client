@@ -939,7 +939,8 @@ class HourlyPanel(tk.Frame):
             selected = tab == self.tab
             fill = GREEN_TOP if selected else "#DCE6F2"
             text_colour = "#FFFFFF" if selected else NAVY
-            tag = f"tab:{tab}"
+            # Canvas tags are space-separated; "36 Hour" would split into two tags.
+            tag = f"tab:{tab.replace(' ', '_')}"
             self.header.create_rectangle(x, 3, x + tab_width, 21, fill=fill, outline="#2F5F9E", tags=tag)
             self.header.create_text(x + tab_width // 2, 12, text=tab, font=FONT_SMALL_BOLD, fill=text_colour, tags=tag)
             self.header.tag_bind(tag, "<Button-1>", lambda _event, value=tab: self.set_tab(value))
