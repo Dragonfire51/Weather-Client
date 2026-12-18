@@ -839,20 +839,92 @@ class PollenPanel(tk.Frame):
         self.subtitle.configure(text=self._subtitle())
 
 
+class HourlyArrow(tk.Canvas):
+    """Small XP-style arrow that pages the hourly strip."""
+
+    def __init__(self, parent: tk.Widget, direction: str, command):
+        super().__init__(parent, width=24, bg=BG_CONTENT, highlightthickness=0, bd=0, cursor="hand2")
+        self.direction = direction
+        self.command = command
+        self.enabled = True
+        self._hover = False
+        self.bind("<Button-1>", self._on_click)
+        self.bind("<Enter>", self._on_enter)
+        self.bind("<Leave>", self._on_leave)
+        self.bind("<Configure>", lambda _event: self._draw())
+        self._draw()
+
+    def set_enabled(self, enabled: bool) -> None:
+        self.enabled = enabled
+        self._hover = False
+        self.configure(cursor="hand2" if enabled else "")
+        self._draw()
+
+    def invoke(self):
+        if self.enabled:
+            return self.command()
+
+    def _on_click(self, _event=None) -> None:
+        self.invoke()
+
+    def _on_enter(self, _event=None) -> None:
+        if self.enabled:
+            self._hover = True
+            self._draw()
+
+    def _on_leave(self, _event=None) -> None:
+        self._hover = False
+        self._draw()
+
+    def _draw(self) -> None:
+        self.delete("all")
+        width = max(int(self.cget("width")), self.winfo_width())
+        height = max(self.winfo_height(), 64)
+        top = (height - 44) // 2
+        if not self.enabled:
+            fill, outline, arrow = "#ECECEC", "#B8B8B8", "#999999"
+        elif self._hover:
+            fill, outline, arrow = "#DCEBF9", "#5B8FC4", "#333333"
+        else:
+            fill, outline, arrow = "#F4F9FE", "#9DBBD8", "#333333"
+        points = [
+            (4, top + 1), (width - 4, top + 1), (width - 1, top + 4),
+            (width - 1, top + 40), (width - 4, top + 43), (4, top + 43),
+            (1, top + 40), (1, top + 4),
+        ]
+        self.create_polygon(points, smooth=True, splinesteps=8, fill=fill, outline=outline)
+        self.create_line(4, top + 2, width - 4, top + 2, fill="#FFFFFF")
+        self.create_line(4, top + 42, width - 4, top + 42, fill="#D3E2F0")
+        cx, cy = width // 2, top + 22
+        if self.direction == "left":
+            triangle = [(cx + 4, cy - 6), (cx - 4, cy), (cx + 4, cy + 6)]
+        else:
+            triangle = [(cx - 4, cy - 6), (cx + 4, cy), (cx - 4, cy + 6)]
+        self.create_polygon(triangle, fill=arrow, outline="")
+
+
 class HourlyPanel(tk.Frame):
-    """Three-column hourly strip with 36 Hour / 2 Day / Weekend tabs."""
+    """Paged hourly strip with 36 Hour / 2 Day / Weekend tabs."""
 
     TABS = ("36 Hour", "2 Day", "Weekend")
+    PAGE_SIZE = 6
 
     def __init__(self, parent: tk.Widget, app: WeatherChannelDesktop):
         super().__init__(parent, bg=BG_CONTENT, highlightthickness=1, highlightbackground=TABLE_LINE)
         self.app = app
         self.tab = "36 Hour"
+        self.page = 0
         self.header = tk.Canvas(self, height=24, bg=BLUE_BOTTOM, highlightthickness=0, bd=0)
         self.header.pack(fill="x")
         self.header.bind("<Configure>", lambda _event: self._draw_tabs())
-        self.body = tk.Frame(self, bg=BG_CONTENT)
-        self.body.pack(fill="x", padx=4, pady=4)
+        self.strip = tk.Frame(self, bg=BG_CONTENT)
+        self.strip.pack(fill="x", padx=4, pady=4)
+        self.prev_button = HourlyArrow(self.strip, "left", self.previous_page)
+        self.prev_button.pack(side="left", fill="y", padx=(0, 4))
+        self.next_button = HourlyArrow(self.strip, "right", self.next_page)
+        self.next_button.pack(side="right", fill="y", padx=(4, 0))
+        self.body = tk.Frame(self.strip, bg=BG_CONTENT)
+        self.body.pack(side="left", fill="both", expand=True)
         self._draw_tabs()
         self.refresh()
 
@@ -872,11 +944,44 @@ class HourlyPanel(tk.Frame):
             self.header.create_text(x + tab_width // 2, 12, text=tab, font=FONT_SMALL_BOLD, fill=text_colour, tags=tag)
             self.header.tag_bind(tag, "<Button-1>", lambda _event, value=tab: self.set_tab(value))
             x += tab_width + 4
+        if self.tab == "36 Hour" and width > 420:
+            total = min(len(self.app.hourly), 36)
+            if total:
+                self.page = min(self.page, (total - 1) // self.PAGE_SIZE)
+                first = self.page * self.PAGE_SIZE + 1
+                last = min(first + self.PAGE_SIZE - 1, total)
+                self.header.create_text(
+                    width - 8,
+                    12,
+                    text=f"{first}-{last} of {total}",
+                    anchor="e",
+                    font=FONT_SMALL,
+                    fill="#FFFFFF",
+                )
 
     def set_tab(self, tab: str) -> None:
         if tab not in self.TABS:
             return
         self.tab = tab
+        self.page = 0
+        self._draw_tabs()
+        self.refresh()
+
+    def previous_page(self) -> None:
+        if self.tab != "36 Hour" or self.page <= 0:
+            return
+        self.page -= 1
+        self._draw_tabs()
+        self.refresh()
+
+    def next_page(self) -> None:
+        if self.tab != "36 Hour":
+            return
+        total = min(len(self.app.hourly), 36)
+        max_page = max(0, (total - 1) // self.PAGE_SIZE)
+        if self.page >= max_page:
+            return
+        self.page += 1
         self._draw_tabs()
         self.refresh()
 
@@ -900,7 +1005,7 @@ class HourlyPanel(tk.Frame):
             picks = [source[index] for index in (0, 12, 24) if index < len(source)]
             source = picks if len(picks) >= 2 else source[:3]
         else:
-            source = source[:3]
+            source = source[:36]
         return [
             {
                 "time": entry.time_label,
@@ -913,13 +1018,31 @@ class HourlyPanel(tk.Frame):
             for entry in source
         ]
 
+    def _visible_entries(self) -> list[dict]:
+        entries = self._display_entries()
+        if self.tab != "36 Hour":
+            return entries
+        total = len(entries)
+        self.page = min(self.page, max(0, (total - 1) // self.PAGE_SIZE))
+        start = self.page * self.PAGE_SIZE
+        return entries[start : start + self.PAGE_SIZE]
+
+    def _update_arrows(self) -> None:
+        total = min(len(self.app.hourly), 36)
+        paged = self.tab == "36 Hour" and total > self.PAGE_SIZE
+        self.prev_button.set_enabled(paged and self.page > 0)
+        self.next_button.set_enabled(paged and self.page < (total - 1) // self.PAGE_SIZE)
+
     def refresh(self) -> None:
         for child in self.body.winfo_children():
             child.destroy()
-        entries = self._display_entries()
-        while len(entries) < 3:
+        entries = self._visible_entries()
+        columns = self.PAGE_SIZE if self.tab == "36 Hour" else 3
+        for index in range(self.PAGE_SIZE):
+            self.body.columnconfigure(index, weight=0, uniform="")
+        while len(entries) < columns:
             entries.append({"time": "--", "icon": None, "phrase": "", "temp": None, "sub1": "Feels Like: N/A", "sub2": "Precip: N/A"})
-        for index, entry in enumerate(entries[:3]):
+        for index, entry in enumerate(entries[:columns]):
             self.body.columnconfigure(index, weight=1, uniform="hour")
             column = tk.Frame(self.body, bg=BG_CONTENT)
             column.grid(row=0, column=index, sticky="nsew", padx=2)
@@ -928,6 +1051,347 @@ class HourlyPanel(tk.Frame):
             tk.Label(column, text=format_temp(entry["temp"], self.app.unit), font=FONT_TEMP_SMALL, bg=BG_CONTENT, fg=INK).pack()
             tk.Label(column, text=entry["sub1"], font=("Arial", 7), bg=BG_CONTENT, fg=INK_SOFT).pack()
             tk.Label(column, text=entry["sub2"], font=("Arial", 7), bg=BG_CONTENT, fg=INK_SOFT).pack()
+        self._update_arrows()
+
+
+class SystemTray:
+    """Windows notification-area icon backed by the Win32 API.
+
+    Tkinter has no tray support, so this uses ``Shell_NotifyIcon`` from a small
+    hidden message window. Commands are delivered through a queue and consumed
+    by the Tk main loop. On non-Windows platforms :meth:`start` returns False
+    and the caller falls back to a normal taskbar minimize.
+    """
+
+    WM_APP = 0x8000
+    WM_CLOSE = 0x0010
+    WM_DESTROY = 0x0002
+    WM_COMMAND = 0x0111
+    WM_LBUTTONUP = 0x0202
+    WM_LBUTTONDBLCLK = 0x0203
+    WM_RBUTTONUP = 0x0205
+    NIM_ADD = 0
+    NIM_DELETE = 2
+    NIF_MESSAGE = 0x00000001
+    NIF_ICON = 0x00000002
+    NIF_TIP = 0x00000004
+    IMAGE_ICON = 1
+    LR_LOADFROMFILE = 0x00000010
+    LR_DEFAULTSIZE = 0x00000040
+    MF_STRING = 0x00000000
+    MF_SEPARATOR = 0x00000800
+    TPM_RIGHTBUTTON = 0x0002
+    TPM_RETURNCMD = 0x0100
+    TPM_NONOTIFY = 0x0080
+    MENU_RESTORE = 1
+    MENU_EXIT = 2
+
+    def __init__(self, commands: queue.Queue):
+        self.commands = commands
+        self._thread: threading.Thread | None = None
+        self._ready = threading.Event()
+        self._hwnd = None
+        self._nid = None
+        self._icon = None
+        self._callback_message = self.WM_APP + 1
+        self._generation = 0
+        self._class_name = f"WeatherChannelTray_{id(self)}"
+        self._visible = False
+        self._failed: str | None = None
+
+    @staticmethod
+    def supported() -> bool:
+        return sys.platform == "win32"
+
+    @property
+    def visible(self) -> bool:
+        return self._visible
+
+    def start(self) -> bool:
+        if not self.supported():
+            return False
+        if self._thread is not None and self._thread.is_alive():
+            return self._visible
+        self._generation += 1
+        self._class_name = f"WeatherChannelTray_{id(self)}_{self._generation}"
+        self._failed = None
+        self._ready.clear()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+        if not self._ready.wait(3):
+            self._failed = "timed out creating the notification-area icon"
+            return False
+        return self._visible
+
+    def stop(self) -> None:
+        hwnd = self._hwnd
+        if hwnd:
+            try:
+                import ctypes
+
+                ctypes.windll.user32.PostMessageW(hwnd, self.WM_CLOSE, 0, 0)
+            except Exception:
+                LOGGER.debug("Could not post tray shutdown", exc_info=True)
+        if self._thread is not None and self._thread.is_alive():
+            self._thread.join(1.5)
+        self._visible = False
+        self._hwnd = None
+
+    def _run(self) -> None:
+        try:
+            self._create_window()
+            if not self._add_icon():
+                raise OSError("Shell_NotifyIcon could not add the tray icon")
+        except Exception as exc:  # noqa: BLE001 - reported to the UI
+            self._failed = str(exc)
+            if self._hwnd:
+                import ctypes
+
+                ctypes.windll.user32.DestroyWindow(self._hwnd)
+                self._hwnd = None
+            self._ready.set()
+            return
+        self._visible = True
+        self._ready.set()
+        import ctypes
+        from ctypes import wintypes
+
+        msg = wintypes.MSG()
+        while ctypes.windll.user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+            ctypes.windll.user32.TranslateMessage(ctypes.byref(msg))
+            ctypes.windll.user32.DispatchMessageW(ctypes.byref(msg))
+        self._visible = False
+
+    def _create_window(self) -> None:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+        wndproc_type = ctypes.WINFUNCTYPE(
+            ctypes.c_ssize_t, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM
+        )
+        self._wndproc_callback = wndproc_type(self._wndproc)
+
+        class WNDCLASSW(ctypes.Structure):
+            _fields_ = [
+                ("style", wintypes.UINT),
+                ("lpfnWndProc", wndproc_type),
+                ("cbClsExtra", ctypes.c_int),
+                ("cbWndExtra", ctypes.c_int),
+                ("hInstance", wintypes.HINSTANCE),
+                ("hIcon", wintypes.HICON),
+                ("hCursor", wintypes.HANDLE),
+                ("hbrBackground", wintypes.HBRUSH),
+                ("lpszMenuName", wintypes.LPCWSTR),
+                ("lpszClassName", wintypes.LPCWSTR),
+            ]
+
+        user32.RegisterClassW.argtypes = [ctypes.POINTER(WNDCLASSW)]
+        user32.RegisterClassW.restype = ctypes.c_ushort
+        user32.CreateWindowExW.argtypes = [
+            wintypes.DWORD,
+            wintypes.LPCWSTR,
+            wintypes.LPCWSTR,
+            wintypes.DWORD,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            wintypes.HWND,
+            wintypes.HMENU,
+            wintypes.HINSTANCE,
+            ctypes.c_void_p,
+        ]
+        user32.CreateWindowExW.restype = wintypes.HWND
+        kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+        kernel32.GetModuleHandleW.restype = wintypes.HINSTANCE
+        user32.GetMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT]
+        user32.GetMessageW.restype = wintypes.BOOL
+        user32.TranslateMessage.argtypes = [ctypes.POINTER(wintypes.MSG)]
+        user32.DispatchMessageW.argtypes = [ctypes.POINTER(wintypes.MSG)]
+        user32.DispatchMessageW.restype = ctypes.c_ssize_t
+        user32.DefWindowProcW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        user32.DefWindowProcW.restype = ctypes.c_ssize_t
+        user32.DestroyWindow.argtypes = [wintypes.HWND]
+        user32.DestroyWindow.restype = wintypes.BOOL
+        user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        user32.PostMessageW.restype = wintypes.BOOL
+        user32.PostQuitMessage.argtypes = [ctypes.c_int]
+        user32.LoadImageW.argtypes = [
+            wintypes.HINSTANCE,
+            wintypes.LPCWSTR,
+            wintypes.UINT,
+            ctypes.c_int,
+            ctypes.c_int,
+            wintypes.UINT,
+        ]
+        user32.LoadImageW.restype = wintypes.HANDLE
+        ctypes.windll.shell32.ExtractIconW.argtypes = [wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT]
+        ctypes.windll.shell32.ExtractIconW.restype = wintypes.HICON
+        ctypes.windll.shell32.Shell_NotifyIconW.argtypes = [wintypes.DWORD, ctypes.c_void_p]
+        ctypes.windll.shell32.Shell_NotifyIconW.restype = wintypes.BOOL
+        user32.CreatePopupMenu.argtypes = []
+        user32.CreatePopupMenu.restype = wintypes.HMENU
+        user32.AppendMenuW.argtypes = [wintypes.HMENU, wintypes.UINT, ctypes.c_size_t, wintypes.LPCWSTR]
+        user32.AppendMenuW.restype = wintypes.BOOL
+        user32.DestroyMenu.argtypes = [wintypes.HMENU]
+        user32.DestroyMenu.restype = wintypes.BOOL
+        user32.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
+        user32.GetCursorPos.restype = wintypes.BOOL
+        user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+        user32.SetForegroundWindow.restype = wintypes.BOOL
+        user32.TrackPopupMenu.argtypes = [
+            wintypes.HMENU,
+            wintypes.UINT,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            wintypes.HWND,
+            ctypes.c_void_p,
+        ]
+        user32.TrackPopupMenu.restype = wintypes.UINT
+
+        self._wndclass = WNDCLASSW()
+        self._wndclass.lpfnWndProc = self._wndproc_callback
+        self._wndclass.hInstance = kernel32.GetModuleHandleW(None)
+        self._wndclass.lpszClassName = self._class_name
+        user32.RegisterClassW(ctypes.byref(self._wndclass))
+        self._hwnd = user32.CreateWindowExW(
+            0,
+            self._class_name,
+            "WeatherChannelDesktopTray",
+            0,
+            0,
+            0,
+            0,
+            0,
+            None,
+            None,
+            self._wndclass.hInstance,
+            None,
+        )
+        if not self._hwnd:
+            raise OSError("could not create the tray message window")
+
+    def _load_icon(self):
+        import ctypes
+
+        path = paths.RESOURCE_DIR / "assets" / "weather.ico"
+        if path.exists():
+            icon = ctypes.windll.user32.LoadImageW(
+                None,
+                str(path),
+                self.IMAGE_ICON,
+                0,
+                0,
+                self.LR_LOADFROMFILE | self.LR_DEFAULTSIZE,
+            )
+            if icon:
+                return icon
+        return ctypes.windll.shell32.ExtractIconW(None, sys.executable, 0)
+
+    def _add_icon(self) -> bool:
+        import ctypes
+        from ctypes import wintypes
+
+        class NOTIFYICONDATAW(ctypes.Structure):
+            _fields_ = [
+                ("cbSize", wintypes.DWORD),
+                ("hWnd", wintypes.HWND),
+                ("uID", wintypes.UINT),
+                ("uFlags", wintypes.UINT),
+                ("uCallbackMessage", wintypes.UINT),
+                ("hIcon", wintypes.HICON),
+                ("szTip", wintypes.WCHAR * 128),
+                ("dwState", wintypes.DWORD),
+                ("dwStateMask", wintypes.DWORD),
+                ("szInfo", wintypes.WCHAR * 256),
+                ("uVersion", wintypes.UINT),
+                ("szInfoTitle", wintypes.WCHAR * 64),
+                ("dwInfoFlags", wintypes.DWORD),
+            ]
+
+        icon = self._load_icon()
+        if not icon:
+            return False
+        nid = NOTIFYICONDATAW()
+        nid.cbSize = ctypes.sizeof(NOTIFYICONDATAW)
+        nid.hWnd = self._hwnd
+        nid.uID = 1
+        nid.uFlags = self.NIF_MESSAGE | self.NIF_ICON | self.NIF_TIP
+        nid.uCallbackMessage = self._callback_message
+        nid.hIcon = icon
+        nid.szTip = "The Weather Channel Desktop\nClick to restore"
+        if not ctypes.windll.shell32.Shell_NotifyIconW(self.NIM_ADD, ctypes.byref(nid)):
+            return False
+        self._nid = nid
+        self._icon = icon
+        return True
+
+    def _remove_icon(self) -> None:
+        if self._nid is None:
+            return
+        import ctypes
+
+        try:
+            ctypes.windll.shell32.Shell_NotifyIconW(self.NIM_DELETE, ctypes.byref(self._nid))
+        finally:
+            self._nid = None
+            self._visible = False
+
+    def _show_menu(self) -> None:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        menu = user32.CreatePopupMenu()
+        user32.AppendMenuW(menu, self.MF_STRING, self.MENU_RESTORE, "Restore")
+        user32.AppendMenuW(menu, self.MF_SEPARATOR, 0, None)
+        user32.AppendMenuW(menu, self.MF_STRING, self.MENU_EXIT, "Exit")
+        point = wintypes.POINT()
+        user32.GetCursorPos(ctypes.byref(point))
+        user32.SetForegroundWindow(self._hwnd)
+        command = user32.TrackPopupMenu(
+            menu,
+            self.TPM_RIGHTBUTTON | self.TPM_RETURNCMD | self.TPM_NONOTIFY,
+            point.x,
+            point.y,
+            0,
+            self._hwnd,
+            None,
+        )
+        user32.DestroyMenu(menu)
+        if command == self.MENU_RESTORE:
+            self.commands.put("restore")
+        elif command == self.MENU_EXIT:
+            self.commands.put("exit")
+
+    def _wndproc(self, hwnd, msg, wparam, lparam):
+        import ctypes
+
+        user32 = ctypes.windll.user32
+        if msg == self._callback_message:
+            if lparam in (self.WM_LBUTTONUP, self.WM_LBUTTONDBLCLK):
+                self.commands.put("restore")
+            elif lparam == self.WM_RBUTTONUP:
+                self._show_menu()
+            return 0
+        if msg == self.WM_COMMAND:
+            command = wparam & 0xFFFF
+            if command == self.MENU_RESTORE:
+                self.commands.put("restore")
+            elif command == self.MENU_EXIT:
+                self.commands.put("exit")
+            return 0
+        if msg == self.WM_CLOSE:
+            self._remove_icon()
+            user32.DestroyWindow(hwnd)
+            return 0
+        if msg == self.WM_DESTROY:
+            user32.PostQuitMessage(0)
+            return 0
+        return user32.DefWindowProcW(hwnd, msg, wparam, lparam)
 
 
 class EuropeMap(tk.Canvas):
@@ -1173,6 +1637,14 @@ class WeatherChannelDesktop:
         self._weather_token = 0
         self._weather_inflight = 0
         self._structure_running = False
+        self.minimize_mode = self.settings.get("minimize_mode", "ask")
+        if self.minimize_mode not in {"ask", "taskbar", "tray"}:
+            self.minimize_mode = "ask"
+        self._tray_commands: queue.Queue = queue.Queue()
+        self.tray = SystemTray(self._tray_commands)
+        self._tray_poll_id = None
+        self._ignore_unmap = False
+        self._native_minimize_pending = False
 
         self._build_window()
         self._load_icons()
@@ -1191,6 +1663,8 @@ class WeatherChannelDesktop:
         self.root.geometry("800x600")
         self.root.minsize(800, 600)
         self.root.configure(bg=BG_DESKTOP)
+        self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.root.bind("<Unmap>", self._on_unmap, add="+")
         try:
             self.root.tk.call("wm", "iconphoto", self.root._w, tk.PhotoImage(file=str(weather_icons.icon_path("mostly_sunny"))))
         except tk.TclError:  # pragma: no cover - cosmetic
@@ -1304,7 +1778,181 @@ class WeatherChannelDesktop:
         self.root.after(30_000, self._tick_clock)
 
     def _minimize(self) -> None:
-        self.root.iconify()
+        mode = self.minimize_mode
+        if mode == "ask":
+            choice = self._ask_minimize_mode()
+            if choice is None:
+                return
+            mode, remember = choice
+            self._remember_minimize_mode(mode, remember)
+        if mode == "tray":
+            self._minimize_to_tray()
+        else:
+            self._iconify_normally()
+
+    def _remember_minimize_mode(self, mode: str, remember: bool) -> None:
+        if not remember:
+            return
+        self.minimize_mode = mode
+        self._save_settings()
+        if hasattr(self, "minimize_var"):
+            self.minimize_var.set(mode)
+
+    def _iconify_normally(self) -> None:
+        self._ignore_unmap = True
+        try:
+            self.root.iconify()
+        finally:
+            self.root.after(250, self._release_unmap)
+
+    def _release_unmap(self) -> None:
+        self._ignore_unmap = False
+
+    def _on_unmap(self, event) -> None:
+        if event.widget is not self.root or self._ignore_unmap:
+            return
+        try:
+            state = self.root.state()
+        except tk.TclError:
+            return
+        if state == "iconic" and not self._native_minimize_pending:
+            self._native_minimize_pending = True
+            self.root.after_idle(self._handle_native_minimize)
+
+    def _handle_native_minimize(self) -> None:
+        self._native_minimize_pending = False
+        if self._ignore_unmap:
+            return
+        try:
+            if self.root.state() != "iconic":
+                return
+        except tk.TclError:
+            return
+        mode = self.minimize_mode
+        if mode == "taskbar":
+            return
+        if mode == "tray":
+            self._minimize_to_tray()
+            return
+        self.root.deiconify()
+        self.root.update_idletasks()
+        choice = self._ask_minimize_mode()
+        if choice is None:
+            return
+        mode, remember = choice
+        self._remember_minimize_mode(mode, remember)
+        if mode == "tray":
+            self._minimize_to_tray()
+        else:
+            self._iconify_normally()
+
+    def _ask_minimize_mode(self) -> tuple[str, bool] | None:
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Minimize")
+        dialog.configure(bg=BG_SIDEBAR)
+        dialog.resizable(False, False)
+        dialog.transient(self.root)
+        dialog.grab_set()
+        result: dict[str, object] = {"mode": None, "remember": True}
+
+        tk.Label(
+            dialog,
+            text="How do you want to minimize The Weather Channel Desktop?",
+            font=FONT_UI_BOLD,
+            bg=BG_SIDEBAR,
+            fg=NAVY,
+            wraplength=340,
+            justify="left",
+        ).pack(anchor="w", padx=16, pady=(14, 8))
+        mode_var = tk.StringVar(value="taskbar")
+        for value, label in (("taskbar", "Minimize"), ("tray", "Minimize to System Tray")):
+            tk.Radiobutton(
+                dialog,
+                text=label,
+                variable=mode_var,
+                value=value,
+                font=FONT_UI,
+                bg=BG_SIDEBAR,
+                activebackground=BG_SIDEBAR,
+                anchor="w",
+            ).pack(fill="x", padx=24, pady=2)
+        remember_var = tk.BooleanVar(value=True)
+        tk.Checkbutton(
+            dialog,
+            text="Remember my choice",
+            variable=remember_var,
+            font=FONT_SMALL,
+            bg=BG_SIDEBAR,
+            activebackground=BG_SIDEBAR,
+        ).pack(anchor="w", padx=22, pady=(10, 4))
+
+        def choose() -> None:
+            result["mode"] = mode_var.get()
+            result["remember"] = remember_var.get()
+            dialog.destroy()
+
+        def cancel() -> None:
+            dialog.destroy()
+
+        buttons = tk.Frame(dialog, bg=BG_SIDEBAR)
+        buttons.pack(fill="x", padx=16, pady=(8, 14))
+        tk.Button(buttons, text="Minimize", font=FONT_UI_BOLD, bg=BG_BUTTON, width=12, command=choose).pack(side="right", padx=(6, 0))
+        tk.Button(buttons, text="Cancel", font=FONT_SMALL, bg=BG_BUTTON, width=10, command=cancel).pack(side="right")
+        dialog.bind("<Return>", lambda _event: choose())
+        dialog.bind("<Escape>", lambda _event: cancel())
+        dialog.protocol("WM_DELETE_WINDOW", cancel)
+        dialog.update_idletasks()
+        x = self.root.winfo_rootx() + max(0, (self.root.winfo_width() - dialog.winfo_width()) // 2)
+        y = self.root.winfo_rooty() + max(0, (self.root.winfo_height() - dialog.winfo_height()) // 2)
+        dialog.geometry(f"+{x}+{y}")
+        dialog.wait_window()
+        if result["mode"] is None:
+            return None
+        return str(result["mode"]), bool(result["remember"])
+
+    def _minimize_to_tray(self) -> None:
+        if not self.tray.start():
+            messagebox.showwarning(
+                "Minimize to System Tray",
+                "The system tray is not available. The window will be minimized normally.",
+                parent=self.root,
+            )
+            self._iconify_normally()
+            return
+        self._ignore_unmap = True
+        try:
+            self.root.withdraw()
+        finally:
+            self.root.after(250, self._release_unmap)
+        self._poll_tray_commands()
+
+    def _poll_tray_commands(self) -> None:
+        self._tray_poll_id = None
+        while True:
+            try:
+                command = self._tray_commands.get_nowait()
+            except queue.Empty:
+                break
+            if command == "restore":
+                self._restore_from_tray()
+            elif command == "exit":
+                self._exit_from_tray()
+        if self.tray.visible and self._tray_poll_id is None:
+            self._tray_poll_id = self.root.after(150, self._poll_tray_commands)
+
+    def _restore_from_tray(self) -> None:
+        self.tray.stop()
+        self.root.deiconify()
+        self.root.lift()
+        self.root.focus_force()
+
+    def _exit_from_tray(self) -> None:
+        self.tray.stop()
+        self.root.destroy()
+
+    def _on_close(self) -> None:
+        self.tray.stop()
+        self.root.destroy()
 
     def _toggle_max(self) -> None:
         try:
@@ -1385,6 +2033,7 @@ class WeatherChannelDesktop:
             "unit": UNIT_FAHRENHEIT,
             "location": dict(DEFAULT_LOCATION),
             "secondary_location": dict(DEFAULT_SECONDARY_LOCATION),
+            "minimize_mode": "ask",
         }
         try:
             data = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
@@ -1398,6 +2047,7 @@ class WeatherChannelDesktop:
             "unit": self.unit,
             "location": self.location.to_dict() if self.location else None,
             "secondary_location": self.secondary_location.to_dict() if self.secondary_location else None,
+            "minimize_mode": self.minimize_mode,
         }
         SETTINGS_PATH.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
@@ -1738,6 +2388,24 @@ class WeatherChannelDesktop:
                 command=self.apply_unit_change,
             ).pack(anchor="w", padx=12, pady=2)
 
+        tk.Label(body, text="Window behavior", font=FONT_SECTION, bg=BG_CONTENT, fg=NAVY).pack(anchor="w", pady=(16, 0))
+        self.minimize_var = tk.StringVar(value=self.minimize_mode)
+        for value, label in (
+            ("ask", "Ask every time"),
+            ("taskbar", "Minimize"),
+            ("tray", "Minimize to System Tray"),
+        ):
+            tk.Radiobutton(
+                body,
+                text=label,
+                variable=self.minimize_var,
+                value=value,
+                font=FONT_UI,
+                bg=BG_CONTENT,
+                activebackground=BG_CONTENT,
+                command=self.apply_minimize_change,
+            ).pack(anchor="w", padx=12, pady=2)
+
         tk.Label(body, text="Locations", font=FONT_SECTION, bg=BG_CONTENT, fg=NAVY).pack(anchor="w", pady=(16, 0))
         location_row = tk.Frame(body, bg=BG_CONTENT)
         location_row.pack(fill="x", padx=12, pady=2)
@@ -1853,6 +2521,15 @@ class WeatherChannelDesktop:
         self._save_settings()
         self.show_view(self.active_view)
         self._set_status(f"Units set to {'Fahrenheit' if self.unit == UNIT_FAHRENHEIT else 'Celsius'}")
+
+    def apply_minimize_change(self) -> None:
+        mode = self.minimize_var.get()
+        if mode not in {"ask", "taskbar", "tray"}:
+            return
+        self.minimize_mode = mode
+        self._save_settings()
+        labels = {"ask": "Ask every time", "taskbar": "Minimize", "tray": "Minimize to System Tray"}
+        self._set_status(f"Minimize behavior: {labels[mode]}")
 
     def _unit_label(self) -> str:
         return "°F" if self.unit == UNIT_FAHRENHEIT else "°C"
@@ -2082,6 +2759,12 @@ def selftest(*, window: bool = True) -> int:
         print(f"FAIL missing icons: {', '.join(missing)}")
         return 1
     print(f"icons         : {len(weather_icons.ICON_CATEGORIES)} present")
+
+    tray_icon = paths.RESOURCE_DIR / "assets" / "weather.ico"
+    if not tray_icon.exists():
+        print(f"FAIL missing tray icon: {tray_icon}")
+        return 1
+    print(f"tray icon     : {tray_icon.name}")
 
     config = load_config(paths.resolve_config_path())
     print(f"pages         : {', '.join(sorted(config['pages']))}")

@@ -35,9 +35,9 @@ Solo la biblioteca estándar es necesaria para la interfaz; `requests` y
 
 1. Al abrir, la ventana muestra el panel **Healthy Living** de la última
    ubicación guardada (por defecto **Verona, Italy**), con condiciones actuales,
-   **PollenCast**, pestañas **36 Hour / 2 Day / Weekend**, mapa centrado en la
-   ubicación y **Weather Details**. La segunda ubicación de la cabecera es
-   **Barcelona, Spain**.
+   **PollenCast**, pestañas **36 Hour / 2 Day / Weekend** con las 36 horas
+   paginadas mediante flechas, mapa centrado en la ubicación y **Weather
+   Details**. La segunda ubicación de la cabecera es **Barcelona, Spain**.
 2. Pulsa **Edit Location** (junto a cualquiera de las dos ubicaciones) para abrir
    el *Location Manager*, escribe una ciudad o código postal (mínimo 3
    caracteres) y selecciona un resultado. La ubicación principal alimenta el
@@ -50,11 +50,17 @@ Solo la biblioteca estándar es necesaria para la interfaz; `requests` y
    Fitness**, **Golf Course Weather**, **Settings** y **Update Weather**.
    **Update Weather** queda justo debajo de **Settings** y vuelve a pedir el
    pronóstico y a re-sincronizar los selectores con la página real.
-4. En **Settings** puedes alternar entre **°C** y **°F**, cambiar la ubicación
-   principal o secundaria y abrir la carpeta de registros. Las preferencias se
-   guardan en `%APPDATA%\WeatherChannelDesktop\config\user_settings.json`
+4. En **Settings** puedes alternar entre **°C** y **°F**, elegir el
+   comportamiento al minimizar (**preguntar cada vez**, **minimizar** o
+   **minimizar a la bandeja del sistema**), cambiar la ubicación principal o
+   secundaria y abrir la carpeta de registros. Las preferencias se guardan en
+   `%APPDATA%\WeatherChannelDesktop\config\user_settings.json`
    (en modo desarrollo, dentro del directorio de datos de `paths.py`).
-5. El mapa usa teselas de **OpenStreetMap** centradas en la ubicación principal.
+5. Al minimizar con la opción **preguntar**, el diálogo permite elegir entre
+   **Minimize** y **Minimize to System Tray**; si marcas **Remember my choice**,
+   la elección se guarda y se aplica en los siguientes minimizados. La bandeja
+   del sistema permite **Restore** y **Exit**.
+6. El mapa usa teselas de **OpenStreetMap** centradas en la ubicación principal.
    Si no hay conexión, se dibuja un mapa regional de respaldo con el marcador de
    la ubicación configurada.
 

@@ -146,6 +146,30 @@ def test_hourly_tabs_switch(gui):
         assert gui.hourly_panel.tab == tab
 
 
+def test_hourly_36_hour_pages_with_arrows(gui):
+    gui.hourly = gui.client.get_hourly(gui.location, 3) * 12
+    gui.show_view("healthy")
+    gui.root.update_idletasks()
+    panel = gui.hourly_panel
+    assert panel.PAGE_SIZE == 6
+    assert len(panel.body.winfo_children()) == 6
+    assert panel.prev_button.enabled is False
+    assert panel.next_button.enabled is True
+    panel.next_page()
+    assert panel.page == 1
+    assert panel.prev_button.enabled is True
+    for _ in range(10):
+        panel.next_page()
+    assert panel.page == 5
+    assert panel.next_button.enabled is False
+    panel.previous_page()
+    assert panel.page == 4
+    panel.set_tab("2 Day")
+    assert panel.page == 0
+    assert panel.prev_button.enabled is False
+    assert panel.next_button.enabled is False
+
+
 def test_current_panel_uses_loaded_weather(gui, api_payloads):
     gui.current = gui.client.get_current(gui.location)
     gui.hourly = gui.client.get_hourly(gui.location, 3)
@@ -228,6 +252,93 @@ def test_set_secondary_location_updates_header_and_persists(gui, api_payloads):
 
     saved = json.loads(weather_desktop.SETTINGS_PATH.read_text())
     assert saved["secondary_location"]["display_name"] == "Barcelona"
+
+
+def test_minimize_choice_can_be_remembered(gui, monkeypatch):
+    import json
+
+    import weather_desktop
+
+    gui.minimize_mode = "ask"
+    calls: list[str] = []
+    monkeypatch.setattr(gui, "_ask_minimize_mode", lambda: ("tray", True))
+    monkeypatch.setattr(gui, "_minimize_to_tray", lambda: calls.append("tray"))
+    gui._minimize()
+    assert calls == ["tray"]
+    assert gui.minimize_mode == "tray"
+    saved = json.loads(weather_desktop.SETTINGS_PATH.read_text())
+    assert saved["minimize_mode"] == "tray"
+
+
+def test_minimize_choice_without_remember_keeps_asking(gui, monkeypatch):
+    gui.minimize_mode = "ask"
+    calls: list[str] = []
+    monkeypatch.setattr(gui, "_ask_minimize_mode", lambda: ("taskbar", False))
+    monkeypatch.setattr(gui.root, "iconify", lambda: calls.append("iconify"))
+    gui._minimize()
+    assert calls == ["iconify"]
+    assert gui.minimize_mode == "ask"
+
+
+def test_minimize_cancel_keeps_window_visible(gui, monkeypatch):
+    gui.minimize_mode = "ask"
+    calls: list[str] = []
+    monkeypatch.setattr(gui, "_ask_minimize_mode", lambda: None)
+    monkeypatch.setattr(gui.root, "iconify", lambda: calls.append("iconify"))
+    gui._minimize()
+    assert calls == []
+
+
+def test_minimize_to_tray_hides_window_and_starts_polling(gui, monkeypatch):
+    class FakeTray:
+        visible = False
+
+        def start(self):
+            self.visible = True
+            return True
+
+        def stop(self):
+            self.visible = False
+
+    gui.tray = FakeTray()
+    calls: list[str] = []
+    monkeypatch.setattr(gui.root, "withdraw", lambda: calls.append("withdraw"))
+    monkeypatch.setattr(gui, "_poll_tray_commands", lambda: calls.append("poll"))
+    gui._minimize_to_tray()
+    assert calls == ["withdraw", "poll"]
+    assert gui.tray.visible is True
+
+
+def test_tray_restore_shows_window_again(gui, monkeypatch):
+    class FakeTray:
+        visible = True
+
+        def stop(self):
+            self.visible = False
+
+    gui.tray = FakeTray()
+    calls: list[str] = []
+    monkeypatch.setattr(gui.root, "deiconify", lambda: calls.append("deiconify"))
+    monkeypatch.setattr(gui.root, "lift", lambda: calls.append("lift"))
+    monkeypatch.setattr(gui.root, "focus_force", lambda: calls.append("focus"))
+    gui._restore_from_tray()
+    assert gui.tray.visible is False
+    assert calls == ["deiconify", "lift", "focus"]
+
+
+def test_settings_minimize_behavior_persists(gui):
+    import json
+
+    import weather_desktop
+
+    gui.show_view("settings")
+    gui.root.update_idletasks()
+    gui.minimize_var.set("tray")
+    gui.apply_minimize_change()
+    assert gui.minimize_mode == "tray"
+    saved = json.loads(weather_desktop.SETTINGS_PATH.read_text())
+    assert saved["minimize_mode"] == "tray"
+    assert gui._load_settings()["minimize_mode"] == "tray"
 
 
 def test_location_manager_opens_and_closes(gui):

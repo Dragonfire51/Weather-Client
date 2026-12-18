@@ -15,6 +15,7 @@ ROOT = Path(SPECPATH).resolve().parent
 datas = [
     (str(ROOT / "icons"), "icons"),
     (str(ROOT / "config" / "selectors.json"), "config"),
+    (str(ROOT / "assets" / "weather.ico"), "assets"),
 ]
 
 hiddenimports = ["bs4", "soupsieve", "requests", "charset_normalizer", "idna", "urllib3"]
